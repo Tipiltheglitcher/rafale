@@ -1,6 +1,10 @@
 // Écran des paramètres : profil, commandes (touches réassignables), graphismes, son, viseur, réseau.
 import { ACTIONS, QUALITY, DEFAULT_SETTINGS } from '../data/profile.js';
 import { esc } from '../core/util.js';
+import { DEFAULT_TURN } from '../net/turn.js';
+
+// Valeurs affichées d'office dans l'onglet Réseau : le relais TURN intégré au jeu.
+const NET_DEF = { turnUrl: DEFAULT_TURN.urls.join(','), turnUser: DEFAULT_TURN.user, turnPass: DEFAULT_TURN.pass };
 
 export function openSettings(app, root, inGame) {
   const P = app.profile, S = P.settings;
@@ -19,7 +23,8 @@ export function openSettings(app, root, inGame) {
   const row = (label, html, hint = '') => `<label class="row"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span>${html}</label>`;
   const range = (k, min, max, step, fmt = (v) => v) => `<div class="rng"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${S[k]}"><output>${fmt(S[k])}</output></div>`;
   const check = (k) => `<input type="checkbox" data-k="${k}" ${S[k] ? 'checked' : ''}>`;
-  const text = (k, ph, type = 'text') => `<input type="${type}" data-k="${k}" value="${esc(S[k] || '')}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false">`;
+  // Si le joueur n'a rien saisi, le champ montre la valeur intégrée (NET_DEF) ; elle n'est pas enregistrée dans le profil.
+  const text = (k, ph, type = 'text') => `<input type="${type}" data-k="${k}" value="${esc(S[k] || NET_DEF[k] || '')}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false">`;
 
   const draw = () => {
     root.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
@@ -43,7 +48,7 @@ export function openSettings(app, root, inGame) {
         + row('Couleur du viseur', `<input type="color" data-k="xhColor" value="${S.xhColor}">`)
         + row('Style du viseur', `<select data-k="xhStyle"><option value="cross" ${S.xhStyle === 'cross' ? 'selected' : ''}>Croix</option><option value="dot" ${S.xhStyle === 'dot' ? 'selected' : ''}>Point</option><option value="circle" ${S.xhStyle === 'circle' ? 'selected' : ''}>Cercle</option></select>`);
     } else if (tab === 'net') {
-      h = `<p class="note">Les parties sont hébergées dans le navigateur de l’hôte et les joueurs se connectent directement entre eux (WebRTC). Sur certains réseaux (4G, réseaux d’entreprise ou d’école), la connexion directe est bloquée : il faut alors un serveur relais <b>TURN</b>. Un relais est déjà intégré au jeu et utilisé automatiquement : laissez ces champs vides. Ne les remplissez que pour utiliser votre propre relais (par exemple Cloudflare Realtime TURN).</p>`
+      h = `<p class="note">Les parties sont hébergées dans le navigateur de l’hôte et les joueurs se connectent directement entre eux (WebRTC). Sur certains réseaux (4G, réseaux d’entreprise ou d’école), la connexion directe est bloquée : il faut alors un serveur relais <b>TURN</b>. Les champs ci-dessous sont déjà remplis avec le relais intégré au jeu : il n'y a rien à faire. Remplacez-les seulement pour utiliser votre propre relais ; videz-les pour revenir au relais intégré.</p>`
         + row('Serveur TURN', text('turnUrl', 'turn:turn.cloudflare.com:3478?transport=udp'), 'plusieurs adresses séparées par des virgules')
         + row('Identifiant TURN', text('turnUser', 'nom d’utilisateur'))
         + row('Mot de passe TURN', text('turnPass', 'identifiant secret', 'password'))
@@ -59,6 +64,7 @@ export function openSettings(app, root, inGame) {
       const k = el.dataset.k;
       const upd = () => {
         let v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+        if (k in NET_DEF) { v = v.trim(); if (v === NET_DEF[k]) v = ''; if (!v) el.value = NET_DEF[k]; }
         S[k] = v;
         const out = el.parentElement.querySelector('output');
         if (out) out.textContent = el.closest('.rng') ? fmtOut(k, v) : v;

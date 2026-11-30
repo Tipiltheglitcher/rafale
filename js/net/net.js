@@ -15,7 +15,8 @@ export const hasTurn = (st) => !!((st && st.turnUrl) || (DEFAULT_TURN.user && DE
 
 function peerOpts(st) {
   const ice = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
-  if (st.turnUrl) ice.push({ urls: st.turnUrl.split(',').map((s) => s.trim()).filter(Boolean), username: st.turnUser || undefined, credential: st.turnPass || undefined });
+  // Un champ laissé vide dans Paramètres → Réseau reprend la valeur du relais intégré.
+  if (st.turnUrl) ice.push({ urls: st.turnUrl.split(',').map((s) => s.trim()).filter(Boolean), username: st.turnUser || DEFAULT_TURN.user || undefined, credential: st.turnPass || DEFAULT_TURN.pass || undefined });
   else if (DEFAULT_TURN.user && DEFAULT_TURN.pass) ice.push({ urls: DEFAULT_TURN.urls, username: DEFAULT_TURN.user, credential: DEFAULT_TURN.pass });
   const o = { config: { iceServers: ice }, debug: 0 };
   if (st.peerHost) {
