@@ -2,15 +2,21 @@
 // les autres joueurs le rejoignent avec un code à 5 caractères. Aucun serveur de jeu à payer :
 // seul le serveur de mise en relation public de PeerJS sert à échanger les premières infos de connexion.
 // Messages : texte = JSON, binaire = positions (voir proto.js).
+import { DEFAULT_TURN } from './turn.js';
+
 const PREFIX = 'rafale-v1-';
 const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export const makeCode = () => Array.from({ length: 5 }, () => ALPH[(Math.random() * ALPH.length) | 0]).join('');
 export const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 
+/** Un relais TURN est-il disponible (réglé par le joueur ou fourni par défaut) ? */
+export const hasTurn = (st) => !!((st && st.turnUrl) || (DEFAULT_TURN.user && DEFAULT_TURN.pass));
+
 function peerOpts(st) {
   const ice = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
   if (st.turnUrl) ice.push({ urls: st.turnUrl.split(',').map((s) => s.trim()).filter(Boolean), username: st.turnUser || undefined, credential: st.turnPass || undefined });
+  else if (DEFAULT_TURN.user && DEFAULT_TURN.pass) ice.push({ urls: DEFAULT_TURN.urls, username: DEFAULT_TURN.user, credential: DEFAULT_TURN.pass });
   const o = { config: { iceServers: ice }, debug: 0 };
   if (st.peerHost) {
     // serveur de mise en relation personnel (ex. PeerServer déployé ailleurs)
@@ -88,10 +94,20 @@ export function joinLobby(st, code, h) {
     const peer = new window.Peer(undefined, peerOpts(st));
     let open = false, closed = false;
     const fail = (msg) => { if (closed) return; closed = true; clearTimeout(to); try { peer.destroy(); } catch {} if (open) h.onClose(msg); else reject(new Error(msg)); };
-    const to = setTimeout(() => fail('Le salon ne répond pas. Vérifiez le code, ou l’hôte est peut-être derrière un réseau qui bloque les connexions directes.'), 15000);
-    peer.on('error', (err) => fail(errText(err)));
+    const NAT_MSG = hasTurn(st)
+      ? 'Impossible d’établir la connexion avec l’hôte, même via le relais TURN. Vérifiez que l’hôte a toujours l’onglet du salon ouvert, puis réessayez.'
+      : 'La connexion directe avec l’hôte est bloquée par l’un de vos réseaux (4G, box, pare-feu). Il faut un relais TURN : voir Paramètres → Réseau.';
+    let conn = null;
+    const to = setTimeout(() => {
+      // Le serveur de mise en relation a trouvé le salon (sinon on aurait eu « peer-unavailable ») :
+      // si on arrive ici, c'est la connexion directe entre les deux navigateurs qui n'a pas abouti.
+      const ice = conn && conn.peerConnection ? conn.peerConnection.iceConnectionState : '';
+      fail(ice ? NAT_MSG : 'Le salon ne répond pas. Vérifiez le code et que l’hôte a toujours l’onglet du salon ouvert.');
+    }, hasTurn(st) ? 25000 : 15000);
+    peer.on('error', (err) => fail(err && err.type === 'webrtc' ? NAT_MSG : errText(err)));
     peer.on('open', () => {
-      const conn = peer.connect(PREFIX + code, { serialization: 'raw', reliable: true });
+      conn = peer.connect(PREFIX + code, { serialization: 'raw', reliable: true });
+      if (conn.peerConnection) conn.peerConnection.addEventListener('iceconnectionstatechange', () => { if (!open && conn.peerConnection.iceConnectionState === 'failed') fail(NAT_MSG); });
       conn.on('open', () => {
         open = true; clearTimeout(to);
         resolve({
