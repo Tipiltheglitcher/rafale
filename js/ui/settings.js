@@ -43,7 +43,7 @@ export function openSettings(app, root, inGame) {
         + row('Couleur du viseur', `<input type="color" data-k="xhColor" value="${S.xhColor}">`)
         + row('Style du viseur', `<select data-k="xhStyle"><option value="cross" ${S.xhStyle === 'cross' ? 'selected' : ''}>Croix</option><option value="dot" ${S.xhStyle === 'dot' ? 'selected' : ''}>Point</option><option value="circle" ${S.xhStyle === 'circle' ? 'selected' : ''}>Cercle</option></select>`);
     } else if (tab === 'net') {
-      h = `<p class="note">Les parties sont hébergées dans le navigateur de l’hôte et les joueurs se connectent directement entre eux (WebRTC). Sur certains réseaux (4G, réseaux d’entreprise ou d’école), la connexion directe est bloquée : il faut alors un serveur relais <b>TURN</b>. Cloudflare en propose un (Cloudflare Realtime TURN) : renseignez ici l’adresse et les identifiants obtenus. Laissez vide si tout fonctionne.</p>`
+      h = `<p class="note">Les parties sont hébergées dans le navigateur de l’hôte et les joueurs se connectent directement entre eux (WebRTC). Sur certains réseaux (4G, réseaux d’entreprise ou d’école), la connexion directe est bloquée : il faut alors un serveur relais <b>TURN</b>. Un relais est déjà intégré au jeu et utilisé automatiquement : laissez ces champs vides. Ne les remplissez que pour utiliser votre propre relais (par exemple Cloudflare Realtime TURN).</p>`
         + row('Serveur TURN', text('turnUrl', 'turn:turn.cloudflare.com:3478?transport=udp'), 'plusieurs adresses séparées par des virgules')
         + row('Identifiant TURN', text('turnUser', 'nom d’utilisateur'))
         + row('Mot de passe TURN', text('turnPass', 'identifiant secret', 'password'))

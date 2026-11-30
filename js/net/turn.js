@@ -15,11 +15,11 @@
 // Si un joueur renseigne son propre serveur dans Paramètres → Réseau, c'est le sien qui est utilisé.
 export const DEFAULT_TURN = {
   urls: [
-    'turn:standard.relay.metered.ca:80',
-    'turn:standard.relay.metered.ca:80?transport=tcp',
-    'turn:standard.relay.metered.ca:443',
-    'turns:standard.relay.metered.ca:443?transport=tcp',
+    'turn:eu-west.relay.metered.ca:80',
+    'turn:eu-west.relay.metered.ca:80?transport=tcp',
+    'turn:eu-west.relay.metered.ca:443',
+    'turns:eu-west.relay.metered.ca:443?transport=tcp',
   ],
-  user: '',
-  pass: '',
+  user: 'fe27b201984fa6f33d23440a',
+  pass: 'dRz5EJyC4J79kbkd',
 };
