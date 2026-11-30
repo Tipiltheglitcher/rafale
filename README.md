@@ -60,9 +60,13 @@ Sensibilité (normale et en visée), inversion de l'axe vertical, visée et accr
 - Les positions transitent en binaire compact (environ 13 octets par joueur, 20 fois par seconde). Les autres joueurs sont interpolés pour rester fluides.
 - Le site lui-même est statique et hébergé gratuitement sur **GitHub Pages**.
 
-### Et Cloudflare ?
+### Relais TURN (si un ami reste bloqué sur « Le salon ne répond pas »)
 
-Ce n'est **pas nécessaire** pour jouer. Sur certains réseaux (4G, entreprise, école), une connexion directe entre deux navigateurs est impossible. Il faut alors un **relais TURN**. Cloudflare en propose un (Cloudflare Realtime TURN, avec une offre gratuite) :
+Sur certains réseaux (4G, certaines box, entreprise, école), une connexion directe entre deux navigateurs est impossible. Il faut alors un **relais TURN**.
+
+**Relais par défaut pour tout le monde** : renseigner un identifiant et un mot de passe dans [`js/net/turn.js`](js/net/turn.js) (compte gratuit Metered, 20 Go/mois, les étapes sont dans le fichier). Tous les joueurs l'utilisent alors automatiquement, sans rien régler.
+
+**Relais personnel** : chaque joueur peut aussi indiquer le sien dans le jeu. Cloudflare en propose un (Cloudflare Realtime TURN, avec une offre gratuite) :
 
 1. Créer une clé TURN dans le tableau de bord Cloudflare (*Realtime → TURN Server*).
 2. Générer des identifiants (nom d'utilisateur et mot de passe) pour cette clé.
