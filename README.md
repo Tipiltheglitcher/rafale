@@ -57,7 +57,7 @@ Sensibilité (normale et en visée), inversion de l'axe vertical, visée et accr
 
 - La personne qui crée le salon fait tourner la **simulation de la partie dans son navigateur** (déplacements des bots, zone, butin, dégâts, fin de partie). Elle doit garder l'onglet ouvert.
 - Les joueurs se connectent **directement à l'hôte en WebRTC** (pair-à-pair) via [PeerJS](https://peerjs.com). Le serveur public gratuit de PeerJS sert seulement à la mise en relation, puis tout passe en direct.
-- Les positions transitent en binaire compact (environ 13 octets par joueur, 20 fois par seconde). Les autres joueurs sont interpolés pour rester fluides.
+- Les positions et les tirs transitent en binaire compact : environ 14 octets par joueur, 15 fois par seconde (moins souvent pour les joueurs à plus de 110 m), et 18 octets par tir. Les autres joueurs sont interpolés pour rester fluides. Un invité consomme environ 30 Mo par heure de jeu.
 - Le site lui-même est statique et hébergé gratuitement sur **GitHub Pages**.
 
 ### Relais TURN (si un ami reste bloqué sur « Le salon ne répond pas »)

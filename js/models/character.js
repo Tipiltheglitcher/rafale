@@ -238,9 +238,16 @@ export class Character {
     if (this.weapon) { this.mount.remove(this.weapon); this.weapon = null; }
     if (!id) return;
     this.weapon = weaponMesh(id, this.cos.wskin);
+    if (this.shadowOff) this.weapon.castShadow = false;
     this.mount.add(this.weapon);
     this.pistol = WEAPONS[id].cls === 'pistol' || !!WEAPONS[id].one;
     this.leftOff.copy(this.weapon.userData.model.left);
+  }
+
+  /** Active ou coupe l'ombre projetée (coupée pour les personnages lointains). */
+  setShadow(on) {
+    this.shadowOff = !on;
+    this.root.traverse((o) => { if (o.isMesh) o.castShadow = on && o.material !== glowMat; });
   }
 
   /** Position monde de la bouche du canon. */

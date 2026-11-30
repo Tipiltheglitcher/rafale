@@ -44,8 +44,10 @@ export class FX {
     this.di = 0;
     // lumières dynamiques (bouche du canon, explosions)
     this.lights = [];
-    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffb060, 0, 9, 2); l.userData.life = 0; scene.add(l); this.lights.push(l); }
-    this.li = 0;
+    // Elles sont masquées hors des combats : même éteinte, une lumière visible est calculée pour chaque pixel
+    // de chaque objet. On les allume/éteint toutes ensemble (2 variantes de shaders seulement, précompilées).
+    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffb060, 0, 9, 2); l.userData.life = 0; l.visible = false; scene.add(l); this.lights.push(l); }
+    this.li = 0; this.lightsOn = false; this.lightIdle = 0;
     // projectiles visibles
     this.projs = new Map();
     this.rocketGeo = new THREE.CylinderGeometry(0.05, 0.07, 0.6, 8); this.rocketGeo.rotateX(Math.PI / 2);
@@ -82,7 +84,14 @@ export class FX {
     s.visible = true;
   }
 
+  setLights(on) { this.lightsOn = on; for (const l of this.lights) l.visible = on; }
+
+  /** Compile à l'avance les shaders avec les lumières allumées (évite un à-coup au premier tir). */
+  prewarm(renderer, scene, cam) { this.setLights(true); try { renderer.compile(scene, cam); } catch {} this.setLights(false); }
+
   light(pos, color, intensity, life, dist = 9) {
+    if (!this.lightsOn) this.setLights(true);
+    this.lightIdle = 0;
     const l = this.lights[this.li++ % this.lights.length];
     l.position.copy(pos); l.color.setHex(color); l.intensity = intensity; l.distance = dist;
     l.userData.life = life; l.userData.max = life; l.userData.int = intensity;
@@ -144,7 +153,11 @@ export class FX {
       s.position.x += u.vx * dt; s.position.y += u.vy * dt; s.position.z += u.vz * dt;
       const k = u.life / u.max; s.material.opacity = 0.55 * k; s.scale.setScalar(u.size + u.grow * (1 - k));
     }
-    for (const l of this.lights) if (l.userData.life > 0) { l.userData.life -= dt; l.intensity = Math.max(0, l.userData.int * (l.userData.life / l.userData.max)); }
+    if (this.lightsOn) {
+      let any = false;
+      for (const l of this.lights) if (l.userData.life > 0) { any = true; l.userData.life -= dt; l.intensity = Math.max(0, l.userData.int * (l.userData.life / l.userData.max)); }
+      if (!any && (this.lightIdle += dt) > 2) this.setLights(false);
+    }
     for (const p of this.projs.values()) {
       if (p.g) p.v.y -= 15 * dt;
       p.m.position.addScaledVector(p.v, dt);

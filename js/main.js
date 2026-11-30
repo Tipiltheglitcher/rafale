@@ -69,7 +69,7 @@ class App {
     const s = this.profile.settings, q = QUALITY[s.quality] || QUALITY.high;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
     this.sound.setVolume(s.volume);
-    if (this.game) { this.game.hud.el.xh.style.setProperty('--xc', s.xhColor); this.game.hud.el.xh.dataset.style = s.xhStyle; this.game.view.setViewDistance(q.view); this.game.q = q; }
+    if (this.game) { this.game.hud.el.xh.style.setProperty('--xc', s.xhColor); this.game.hud.el.xh.dataset.style = s.xhStyle; this.game.setViewDistance(q.view); this.game.q = q; }
     this.resize();
   }
   resize() { this.renderer.setSize(innerWidth, innerHeight, false); }
