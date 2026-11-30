@@ -1,5 +1,5 @@
 // Protocole binaire compact pour les données envoyées en continu (positions) ; le reste passe en JSON.
-export const VERSION = 1;
+export const VERSION = 2;
 export const F = { CROUCH: 1, ADS: 2, GROUND: 4, GLIDE: 8, RELOAD: 16, SPRINT: 32, USE: 64 };
 
 const wrap = (a) => { a %= 6.283185; if (a > 3.141593) a -= 6.283185; if (a < -3.141593) a += 6.283185; return a; };
@@ -20,15 +20,32 @@ export function encodeSnap(tMs, ents) {
   return buf;
 }
 
-/** Les boucliers voyagent dans un second tableau pour garder 13 octets alignés par entité. */
-export function encodeShields(ents) {
-  const u = new Uint8Array(ents.length);
-  for (let i = 0; i < ents.length; i++) u[i] = Math.max(0, Math.min(100, Math.ceil(ents[i].sh)));
-  return u;
+/**
+ * Instantané complet envoyé à un client : entités (13 o), puis un octet de bouclier par entité,
+ * puis les tirs à impact immédiat survenus depuis le dernier instantané (18 o chacun).
+ * Les tirs voyagent ici en binaire plutôt qu'en JSON (~65 o) : c'est l'essentiel du trafic en combat.
+ */
+export const FIRE_BYTES = 18;
+export function buildSnap(tMs, ents, fires) {
+  const n = ents.length, nf = fires ? Math.min(255, fires.length) : 0;
+  const head = new Uint8Array(encodeSnap(tMs, ents)), out = new Uint8Array(head.length + n + 1 + nf * FIRE_BYTES);
+  out.set(head, 0);
+  let o = head.length;
+  for (let i = 0; i < n; i++) out[o++] = Math.max(0, Math.min(100, Math.ceil(ents[i].sh)));
+  out[o++] = nf;
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < nf; i++, o += FIRE_BYTES) {
+    const f = fires[i];
+    dv.setUint8(o, f.id); dv.setUint8(o + 1, f.w);
+    dv.setInt16(o + 2, i16(f.ox * 50), true); dv.setInt16(o + 4, i16(f.oy * 50), true); dv.setInt16(o + 6, i16(f.oz * 50), true);
+    dv.setInt16(o + 8, i16(f.dx * 32767), true); dv.setInt16(o + 10, i16(f.dy * 32767), true); dv.setInt16(o + 12, i16(f.dz * 32767), true);
+    dv.setUint16(o + 14, f.seed & 0xffff, true); dv.setUint16(o + 16, Math.max(0, Math.min(65535, Math.round(f.spread * 100))), true);
+  }
+  return out.buffer;
 }
 
 export function decodeSnap(dv) {
-  const t = dv.getUint32(1, true), n = dv.getUint8(5), list = new Array(n);
+  const t = dv.getUint32(1, true), n = dv.getUint8(5), list = new Array(n), fires = [];
   let o = 6;
   const hasSh = dv.byteLength >= 6 + n * 14;
   for (let i = 0; i < n; i++) {
@@ -40,13 +57,19 @@ export function decodeSnap(dv) {
     };
     o += 13;
   }
-  return { t, list };
-}
-
-export function buildSnap(tMs, ents) {
-  const a = new Uint8Array(encodeSnap(tMs, ents)), s = encodeShields(ents), out = new Uint8Array(a.length + s.length);
-  out.set(a, 0); out.set(s, a.length);
-  return out.buffer;
+  o = 6 + n * 14;
+  if (dv.byteLength > o) {
+    const nf = dv.getUint8(o++);
+    for (let i = 0; i < nf && o + FIRE_BYTES <= dv.byteLength; i++, o += FIRE_BYTES) {
+      fires.push({
+        id: dv.getUint8(o), w: dv.getUint8(o + 1),
+        ox: dv.getInt16(o + 2, true) / 50, oy: dv.getInt16(o + 4, true) / 50, oz: dv.getInt16(o + 6, true) / 50,
+        dx: dv.getInt16(o + 8, true) / 32767, dy: dv.getInt16(o + 10, true) / 32767, dz: dv.getInt16(o + 12, true) / 32767,
+        seed: dv.getUint16(o + 14, true), spread: dv.getUint16(o + 16, true) / 100,
+      });
+    }
+  }
+  return { t, list, fires };
 }
 
 /** État client → hôte : 12 octets. */

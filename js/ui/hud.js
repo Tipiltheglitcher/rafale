@@ -80,7 +80,7 @@ export class Hud {
     this.el.name.textContent = game.app.profile.name;
   }
 
-  set(k, v, el, prop = 'textContent') { if (this.cache[k] !== v) { this.cache[k] = v; el[prop] = v; } }
+  set(k, v, el, prop = 'textContent') { if (this.cache[k] !== v) { this.cache[k] = v; if (typeof prop === 'function') prop(v); else el[prop] = v; } }
 
   notice(text, cls = '', dur = 2.6) {
     this.el.notice.innerHTML = `<div class="n ${cls}">${text}</div>`;
@@ -143,9 +143,10 @@ export class Hud {
   update(dt) {
     const g = this.g, me = g.me, inv = g.inv, I = g.app.input, st = g.app.profile.settings;
     // vie et bouclier
-    this.set('hp', me.hp, this.el.hpTxt); this.el.hpBar.style.width = me.hp + '%';
-    this.set('sh', me.sh, this.el.shTxt); this.el.shBar.style.width = me.sh + '%';
-    this.el.vig.style.opacity = me.alive ? String(clamp((45 - me.hp) / 45, 0, 0.9) + (g.outside ? 0.25 : 0)) : '0';
+    // (les écritures dans le DOM ne se font que si la valeur change : sinon le navigateur recalcule la page à chaque image)
+    if (this.cache.hp !== me.hp) { this.set('hp', me.hp, this.el.hpTxt); this.el.hpBar.style.width = me.hp + '%'; }
+    if (this.cache.sh !== me.sh) { this.set('sh', me.sh, this.el.shTxt); this.el.shBar.style.width = me.sh + '%'; }
+    this.set('vig', me.alive ? String(clamp((45 - me.hp) / 45, 0, 0.9) + (g.outside ? 0.25 : 0)) : '0', null, (v) => (this.el.vig.style.opacity = v));
     this.el.vig.classList.toggle('zone', g.outside && me.hp > 45);
     // inventaire
     if (inv) {
@@ -167,7 +168,7 @@ export class Hud {
     }
     // viseur dynamique
     const spread = g.curSpread || 0, gap = 6 + spread * 9;
-    this.el.xh.style.setProperty('--gap', gap.toFixed(1) + 'px');
+    this.set('gap', gap.toFixed(1) + 'px', null, (v) => this.el.xh.style.setProperty('--gap', v));
     this.el.xh.classList.toggle('hide', !me.alive || g.scoped || g.sprinting || g.spectating);
     this.el.xh.classList.toggle('ads', me.adsT > 0.6);
     this.el.scope.classList.toggle('on', !!g.scoped);
@@ -209,9 +210,9 @@ export class Hud {
     this.el.score.classList.toggle('on', showScore && !g.over);
     if (showScore && !g.over) this.drawScore();
     // FPS
-    this.el.fps.style.display = st.showFps ? '' : 'none';
+    this.set('fpsOn', st.showFps ? '' : 'none', null, (v) => (this.el.fps.style.display = v));
     if (st.showFps) { this.fpsAcc[0] += dt; this.fpsAcc[1]++; if (this.fpsAcc[0] > 0.5) { this.el.fps.textContent = Math.round(this.fpsAcc[1] / this.fpsAcc[0]) + ' i/s'; this.fpsAcc = [0, 0]; } }
-    this.el.glide.textContent = g.me.alive && g.me.ch.glide ? 'Parachutage — dirigez-vous avec les touches de déplacement' : '';
+    this.set('glide', g.me.alive && g.me.ch.glide ? 'Parachutage — dirigez-vous avec les touches de déplacement' : '', this.el.glide);
   }
 
   _drawZone(x, cx, cz, sc, ox, oy) {

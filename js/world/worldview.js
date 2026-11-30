@@ -196,6 +196,11 @@ const PROPS = {
 };
 const NO_SHADOW = { fern: 1, drybush: 1, bush: 1 };
 
+// Taille (m) des tuiles qui découpent la carte : chaque tuile est un objet séparé, que three.js peut ignorer
+// quand elle est hors du champ de la caméra ou hors de la zone d'ombres (au lieu de dessiner toute la carte).
+const CHUNK = 80, TERRAIN_TILE = 100;
+const chunkKey = (x, z) => Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
+
 const _col = new THREE.Color(), _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
 export class WorldView {
@@ -211,26 +216,29 @@ export class WorldView {
     const batches = {};
     for (const b of world.boxes) {
       if (b.nr || !b.k) continue;
-      const K = KINDS[b.k] || KINDS.concrete;
-      const bt = batches[b.k] || (batches[b.k] = new Batch(K.uv));
+      const K = KINDS[b.k] || KINDS.concrete, key = b.k + '|' + chunkKey((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2);
+      const bt = batches[key] || (batches[key] = new Batch(K.uv));
       _col.setHex(b.c, THREE.SRGBColorSpace);
       if (b.cyl) bt.cyl(b, _col); else if (b.gable) bt.gable(b, _col); else bt.box(b, _col);
     }
     // ampoules des lampadaires
     for (const p of world.props) if (p.t === 'lamp') {
-      const bt = batches.neon || (batches.neon = new Batch(1));
+      const key = 'neon|' + chunkKey(p.x, p.z), bt = batches[key] || (batches[key] = new Batch(1));
       _col.setHex(env.night ? 0xffe2b0 : 0xd8d8d0, THREE.SRGBColorSpace);
       bt.box({ x0: p.x + 0.78, x1: p.x + 1.22, z0: p.z - 0.09, z1: p.z + 0.09, y0: p.y + 4.76, y1: p.y + 4.83, under: 1 }, _col);
     }
-    for (const k in batches) {
-      const K = KINDS[k] || KINDS.concrete, geo = track(batches[k].build());
-      let mat;
-      if (K.unlit) mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
-      else {
-        mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: K.rough, metalness: K.metal || 0, map: K.tex ? TEX[K.tex]() : null });
-        if (K.glow) { mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = TEX[K.glow](); mat.emissiveIntensity = env.night ? 1.6 : 0.15; }
+    const mats = {};
+    for (const key in batches) {
+      const k = key.split('|')[0], K = KINDS[k] || KINDS.concrete, geo = track(batches[key].build());
+      let mat = mats[k];
+      if (!mat) {
+        if (K.unlit) mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
+        else {
+          mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: K.rough, metalness: K.metal || 0, map: K.tex ? TEX[K.tex]() : null });
+          if (K.glow) { mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = TEX[K.glow](); mat.emissiveIntensity = env.night ? 1.6 : 0.15; }
+        }
+        mats[k] = track(mat);
       }
-      track(mat);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = !K.unlit; mesh.receiveShadow = !K.unlit;
       this.group.add(mesh);
@@ -261,12 +269,31 @@ export class WorldView {
       const idx = new Uint32Array((n - 1) * (n - 1) * 6);
       let t = 0;
       for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i, b = a + 1, d = a + n, e = d + 1; idx[t++] = a; idx[t++] = d; idx[t++] = b; idx[t++] = b; idx[t++] = d; idx[t++] = e; }
-      const geo = track(new THREE.BufferGeometry());
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
+      const full = new THREE.BufferGeometry();
+      full.setAttribute('position', new THREE.BufferAttribute(pos, 3)); full.setIndex(new THREE.BufferAttribute(idx, 1)); full.computeVertexNormals();
+      const nor = full.attributes.normal.array;
+      full.dispose();
       const mat = track(new THREE.MeshStandardMaterial({ vertexColors: true, map: TEX.ground(), roughness: 0.97 }));
-      const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true;
-      this.group.add(mesh);
+      // le relief est découpé en tuiles (normales calculées sur la grille entière : pas de couture visible)
+      const T = Math.max(8, Math.round(TERRAIN_TILE / res));
+      for (let j0 = 0; j0 < n - 1; j0 += T) for (let i0 = 0; i0 < n - 1; i0 += T) {
+        const i1 = Math.min(n - 1, i0 + T), j1 = Math.min(n - 1, j0 + T), w = i1 - i0 + 1, h = j1 - j0 + 1;
+        const P = new Float32Array(w * h * 3), N = new Float32Array(w * h * 3), C = new Float32Array(w * h * 3), U = new Float32Array(w * h * 2);
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const src = (j0 + j) * n + i0 + i, dst = j * w + i;
+          for (let c = 0; c < 3; c++) { P[dst * 3 + c] = pos[src * 3 + c]; N[dst * 3 + c] = nor[src * 3 + c]; C[dst * 3 + c] = col[src * 3 + c]; }
+          U[dst * 2] = uv[src * 2]; U[dst * 2 + 1] = uv[src * 2 + 1];
+        }
+        const I = new Uint32Array((w - 1) * (h - 1) * 6);
+        let q = 0;
+        for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) { const a = j * w + i, b = a + 1, d = a + w, e = d + 1; I[q++] = a; I[q++] = d; I[q++] = b; I[q++] = b; I[q++] = d; I[q++] = e; }
+        const geo = track(new THREE.BufferGeometry());
+        geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+        geo.setIndex(new THREE.BufferAttribute(I, 1)); geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true;
+        this.group.add(mesh);
+      }
       // jupe : cache le vide sous les bords de la carte
       const skirt = new THREE.Mesh(track(new THREE.PlaneGeometry(world.size * 6, world.size * 6)), track(new THREE.MeshStandardMaterial({ color: new THREE.Color().setHex(env.water ? env.water.color : G.c[1], THREE.SRGBColorSpace), roughness: 1 })));
       skirt.rotation.x = -Math.PI / 2; skirt.position.y = env.water ? world.water - 6 : -0.5;
@@ -283,17 +310,22 @@ export class WorldView {
       for (const t in by) {
         if (!PROPS[t]) continue;
         const g = new Geo(); PROPS[t](g);
-        const geo = track(g.build()), list = by[t], im = new THREE.InstancedMesh(geo, pm, list.length);
-        list.forEach((p, i) => {
-          _q.setFromAxisAngle(_up, p.r);
-          const sy = p.s * (0.9 + rng() * 0.25);
-          _m4.compose(_v.set(p.x, p.y - 0.05, p.z), _q, _s.set(p.s, sy, p.s));
-          im.setMatrixAt(i, _m4);
-          const f = 0.82 + rng() * 0.3; im.setColorAt(i, _col.setRGB(f, f, f * (0.94 + rng() * 0.1)));
-        });
-        im.castShadow = !NO_SHADOW[t]; im.receiveShadow = true;
-        im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
-        this.group.add(im);
+        const geo = track(g.build()), cells = {};
+        // un lot d'instances par tuile : un arbre hors champ n'est plus dessiné (ni dans les ombres)
+        for (const p of by[t]) { const k = chunkKey(p.x, p.z); (cells[k] || (cells[k] = [])).push(p); }
+        for (const ck in cells) {
+          const list = cells[ck], im = new THREE.InstancedMesh(geo, pm, list.length);
+          list.forEach((p, i) => {
+            _q.setFromAxisAngle(_up, p.r);
+            const sy = p.s * (0.9 + rng() * 0.25);
+            _m4.compose(_v.set(p.x, p.y - 0.05, p.z), _q, _s.set(p.s, sy, p.s));
+            im.setMatrixAt(i, _m4);
+            const f = 0.82 + rng() * 0.3; im.setColorAt(i, _col.setRGB(f, f, f * (0.94 + rng() * 0.1)));
+          });
+          im.castShadow = !NO_SHADOW[t]; im.receiveShadow = true;
+          im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+          this.group.add(im);
+        }
       }
     }
 
@@ -375,6 +407,9 @@ export class WorldView {
   }
 
   setViewDistance(d) { const f = this.world.def.env.fog; this.fog.far = Math.min(f[2], d); this.fog.near = Math.min(f[1], d * 0.3); }
+
+  /** Le ciel (rayon 900) et les étoiles doivent rester à l'intérieur du plan lointain de la caméra. */
+  fitSky(far) { const k = Math.min(1, (far * 0.92) / 900); this.sky.scale.setScalar(k); if (this.stars) this.stars.scale.setScalar(k); }
 
   /** Recentre le ciel et la zone d'ombres sur la caméra. */
   update(cam) {

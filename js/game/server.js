@@ -9,6 +9,7 @@ import { F, VERSION, buildSnap, decodeState } from './proto.js';
 import { botInit, botUpdate } from './bots.js';
 
 export const MAX_HUMANS = 16, MAX_ENTS = 24;
+const FAR1 = 110, FAR2 = 220; // distances (m) au-delà desquelles un joueur est envoyé moins souvent
 const BOT_NAMES = ['Faucon', 'Vipère', 'Orage', 'Cobalt', 'Braise', 'Givre', 'Lynx', 'Écho', 'Onyx', 'Comète', 'Mirage', 'Rafale', 'Silex', 'Corbeau', 'Fennec', 'Tornade', 'Jaguar', 'Zéphyr', 'Kraken', 'Pixel', 'Ombre', 'Sirocco', 'Mistral', 'Titan', 'Nova', 'Bolide', 'Requin', 'Scorpion', 'Phénix', 'Cyclone', 'Granit', 'Vortex', 'Mamba', 'Colibri', 'Furie', 'Atlas'];
 // [attente, rétrécissement, facteur de rayon, dégâts/s]
 const ZONE = [[50, 45, 0.42, 1], [40, 35, 0.58, 2], [30, 30, 0.55, 4], [25, 25, 0.45, 7], [20, 25, 0, 12]];
@@ -125,7 +126,7 @@ export class Server {
     let nextTeam = 1;
     const join = (e, t) => { e.team = t; (teams.get(t) || teams.set(t, []).get(t)).push(e); };
     const mk = (id, name, bot, cos, link) => {
-      const e = { id, name, bot, cos, link, team: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fl: F.GROUND, hp: 100, sh: 0, alive: true, kills: 0, deaths: 0, dmg: 0, place: 0, seq: 0, out: [], respawnT: 0, prot: 0,
+      const e = { id, name, bot, cos, link, team: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fl: F.GROUND, hp: 100, sh: 0, alive: true, kills: 0, deaths: 0, dmg: 0, place: 0, seq: 0, out: [], fire: [], respawnT: 0, prot: 0,
         inv: { w: [null, null, null, null], slot: 0, ammo: { light: 0, medium: 0, heavy: 0, shell: 0, rocket: 0, cell: 0 }, med: 0, cell: 0 } };
       list.push(e); M.ents.set(id, e);
       return e;
@@ -293,7 +294,7 @@ export class Server {
         const W = WEAPONS[it.id];
         if (W.proj || Math.hypot(ox - e.x, oy - e.y, oz - e.z) > 8) return;
         it.mag--; e.prot = 0;
-        this.evAll(['f', e.id, W.idx, r2(ox), r2(oy), r2(oz), r3(dx), r3(dy), r3(dz), seed | 0, r2(spread)], e);
+        this.fireAll({ id: e.id, w: W.idx, ox, oy, oz, dx, dy, dz, seed: seed | 0, spread }, e);
         if (!Array.isArray(hits)) return;
         let left = W.pellets;
         for (const h of hits.slice(0, 8)) {
@@ -336,7 +337,7 @@ export class Server {
   /** Tir à impact immédiat résolu par l'hôte (utilisé par les bots). */
   fireHitscan(e, it, ox, oy, oz, dx, dy, dz, spread, mul) {
     const M = this.match, W = WEAPONS[it.id], seed = (Math.random() * 65535) | 0, d = [0, 0, 0], acc = new Map();
-    this.evAll(['f', e.id, W.idx, r2(ox), r2(oy), r2(oz), r3(dx), r3(dy), r3(dz), seed, r2(spread)]);
+    this.fireAll({ id: e.id, w: W.idx, ox, oy, oz, dx, dy, dz, seed, spread });
     for (let i = 0; i < W.pellets; i++) {
       pelletDir(dx, dy, dz, spread, seed, i, d);
       let bt = M.world.raycast(ox, oy, oz, d[0], d[1], d[2], MAX_RANGE), best = null, bh = false;
@@ -454,6 +455,8 @@ export class Server {
   // ------------------------------------------------------------ boucle
   ev(e, m) { if (e.link) e.out.push(m); }
   evAll(m, except) { for (const e of this.match.ents.values()) if (e.link && e !== except) e.out.push(m); }
+  /** Tir à impact immédiat : part en binaire avec le prochain instantané (voir proto.js). */
+  fireAll(f, except) { for (const e of this.match.ents.values()) if (e.link && e !== except) e.fire.push(f); }
 
   tick(dt) {
     if (this.state === 'lobby') {
@@ -471,8 +474,9 @@ export class Server {
     M.slowAcc += dt;
     if (M.slowAcc >= 0.2) { M.slowAcc -= 0.2; this._slow(); }
     M.snapAcc += dt;
-    if (M.snapAcc >= 0.05) { M.snapAcc = 0; this._snapshot(); }
-    this._flush();
+    // Les événements partent avec l'instantané (environ 15 fois par seconde) au lieu de partir à chaque pas
+    // de simulation : moins de messages, donc moins d'en-têtes réseau (ce qui compte sur un relais TURN).
+    if (M.snapAcc >= 0.05) { M.snapAcc = 0; this._snapshot(); this._flush(); }
   }
 
   _slow() {
@@ -545,15 +549,30 @@ export class Server {
   }
 
   _snapshot() {
-    const M = this.match, list = [];
+    const M = this.match, alive = [], n = (M.snapN = (M.snapN || 0) + 1);
     for (const e of M.ents.values()) {
       if (!e.alive) continue;
       const it = e.inv.w[e.inv.slot];
       e.widx = it ? WEAPONS[it.id].idx : 255;
-      list.push(e);
+      alive.push(e);
     }
-    const buf = buildSnap(M.t * 1000, list);
-    for (const e of M.ents.values()) if (e.link) e.link.sendBin(buf);
+    const tMs = M.t * 1000, list = [];
+    for (const r of M.ents.values()) {
+      if (!r.link) continue;
+      // Joueurs lointains envoyés moins souvent : 1 fois sur 2 au-delà de FAR1, 1 fois sur 3 au-delà de FAR2.
+      // (Un spectateur reçoit tout : sa caméra suit un autre joueur, peut-être loin de son propre corps.)
+      list.length = 0;
+      for (const e of alive) {
+        if (e !== r && r.alive) {
+          const d2 = (e.x - r.x) ** 2 + (e.z - r.z) ** 2;
+          if (d2 > FAR2 * FAR2 ? (n + e.id) % 3 : d2 > FAR1 * FAR1 ? (n + e.id) % 2 : 0) continue;
+        }
+        list.push(e);
+      }
+      const buf = buildSnap(tMs, list, r.fire);
+      r.fire = r.fire.length > 255 ? r.fire.slice(255) : [];
+      r.link.sendBin(buf);
+    }
   }
 
   _flush() {

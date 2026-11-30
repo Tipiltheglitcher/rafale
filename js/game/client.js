@@ -18,6 +18,8 @@ import { clamp, lerp, angDiff, esc } from '../core/util.js';
 const EYE = 1.62, EYE_C = 1.15, VM_FOV = 58;
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _n = new THREE.Vector3();
 const _d = [0, 0, 0], _info = {}, DOWN = new THREE.Vector3(0, -1, 0);
+// distances (m) au-delà desquelles le butin et les personnages ne projettent plus d'ombre
+const LOOT_SHADOW = 28, CHAR_SHADOW = 55;
 const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
 
 // ---------------------------------------------------------------- objets au sol
@@ -42,7 +44,8 @@ function getLootAssets() {
   const beam = (hex) => beamMat[hex] || (beamMat[hex] = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   const ammoTint = {};
   for (const k in AMMO) ammoTint[k] = new THREE.MeshStandardMaterial({ color: AMMO[k].color, roughness: 0.5, metalness: 0.3 });
-  return (lootAssets = { med, cell, ammo, mat, glow, beamGeo, beam, ammoTint });
+  const strip = new THREE.BoxGeometry(0.35, 0.06, 0.23);
+  return (lootAssets = { med, cell, ammo, mat, glow, beamGeo, beam, ammoTint, strip });
 }
 
 export class Game {
@@ -52,9 +55,10 @@ export class Game {
     this.world = getWorld(MAP[info.map], info.seed);
     this.scene = new THREE.Scene();
     this.view = new WorldView(this.world, app.renderer, { shadows: q.shadows > 0, shadowSize: q.shadows });
-    this.view.addTo(this.scene); this.view.setViewDistance(q.view);
+    this.view.addTo(this.scene);
     this.cam = new THREE.PerspectiveCamera(st.fov, innerWidth / innerHeight, 0.05, 1500);
     this.cam.rotation.order = 'YXZ';
+    this.setViewDistance(q.view);
     this.fx = new FX(this.scene);
     this.mapImg = renderMapImage(this.world);
 
@@ -111,9 +115,18 @@ export class Game {
     this.zoneMesh.frustumCulled = false; this.zoneMesh.renderOrder = 3;
     this.scene.add(this.zoneMesh);
 
+    this.fx.prewarm(app.renderer, this.scene, this.cam);
     this.hud = new Hud(this);
     if (info.mode === 'br') this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Battle royale ${['', 'solo', 'duo', 'trio', 'escouade'][info.ts]} — soyez le dernier debout</small>`, 'big', 5);
     else this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Chacun pour soi — premier à ${info.score} éliminations</small>`, 'big', 5);
+  }
+
+  /** Distance d'affichage : au-delà du brouillard, tout est de la couleur du ciel, donc rien n'est dessiné. */
+  setViewDistance(d) {
+    this.view.setViewDistance(d);
+    this.cam.far = this.view.fog.far + 5;
+    this.view.fitSky(this.cam.far);
+    this.cam.updateProjectionMatrix();
   }
 
   // ================================================================ réseau
@@ -154,6 +167,7 @@ export class Game {
       b.push({ t: s.t, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, fl: st.fl, w: st.widx });
       if (b.length > 40) b.shift();
     }
+    for (const f of s.fires) { try { this.remoteFire(f); } catch (err) { console.error('tir', err); } }
   }
 
   onEvents(list) {
@@ -165,7 +179,6 @@ export class Game {
   onEvent(m) {
     const me = this.me, hud = this.hud, snd = this.app.sound;
     switch (m[0]) {
-      case 'f': this.remoteFire(m); break;
       case 'hit': {
         const [, tid, amt, head, killed, shield] = m, t = this.ents.get(tid);
         hud.hitmarker(head, killed); snd.hit(head);
@@ -228,22 +241,23 @@ export class Game {
   // ================================================================ butin
   addLoot([id, k, a, b, x, y, z]) {
     const A = getLootAssets(), g = new THREE.Group();
-    let spin = false, label = '', color = '#fff';
+    let spin = false, label = '', color = '#fff', halo = null;
     if (k === 'w') {
       const m = weaponMesh(a, 'standard'); m.scale.setScalar(1.5); m.rotation.y = Math.PI / 2; g.add(m); spin = true;
-      const R = RARITY[b], s = new THREE.Sprite(A.glow(R.hex)); s.scale.set(1.6, 0.7, 1); s.position.y = -0.25; g.add(s);
+      const R = RARITY[b], s = (halo = new THREE.Sprite(A.glow(R.hex))); s.scale.set(1.6, 0.7, 1); s.position.y = -0.25; g.add(s);
       if (b >= 2) { const bm = new THREE.Mesh(A.beamGeo, A.beam(R.hex)); bm.position.y = -0.3; g.add(bm); }
       label = `${WEAPONS[a].name}`; color = R.color;
     } else if (k === 'a') {
       const m = new THREE.Mesh(A.ammo, A.mat); g.add(m);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.06, 0.23), A.ammoTint[a]); strip.position.y = -0.02; g.add(strip);
+      const strip = new THREE.Mesh(A.strip, A.ammoTint[a]); strip.position.y = -0.02; g.add(strip);
       label = `Munitions ${AMMO[a].name.toLowerCase()} ×${b}`; color = AMMO[a].color;
     } else if (k === 'm') { g.add(new THREE.Mesh(A.med, A.mat)); label = 'Trousse de soins'; color = '#ff6a6a'; }
     else { g.add(new THREE.Mesh(A.cell, A.mat)); label = 'Cellule de bouclier'; color = '#4fd9e8'; }
     g.position.set(x, y + 0.32, z);
-    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const meshes = [];
+    g.traverse((o) => { if (o.isMesh && !o.material.transparent) { o.castShadow = false; meshes.push(o); } });
     this.lootGroup.add(g);
-    this.loot.set(id, { id, k, a, b, x, y, z, g, spin, label, color, ph: Math.random() * 6 });
+    this.loot.set(id, { id, k, a, b, x, y, z, g, spin, label, color, ph: Math.random() * 6, meshes, shadow: false, halo });
   }
 
   removeLoot(id) {
@@ -258,7 +272,14 @@ export class Game {
     this.lootT -= dt;
     if (this.lootT <= 0) {
       this.lootT = 0.25;
-      for (const L of this.loot.values()) L.g.visible = (L.x - cp.x) ** 2 + (L.z - cp.z) ** 2 < 95 * 95;
+      for (const L of this.loot.values()) {
+        const d2 = (L.x - cp.x) ** 2 + (L.z - cp.z) ** 2;
+        L.g.visible = d2 < 95 * 95;
+        // ombre seulement pour le butin proche (des centaines d'objets sinon, dessinés une 2e fois pour les ombres)
+        const sh = d2 < LOOT_SHADOW * LOOT_SHADOW;
+        if (sh !== L.shadow) { L.shadow = sh; for (const m of L.meshes) m.castShadow = sh; }
+        if (L.halo) L.halo.visible = d2 < 45 * 45; // le halo au sol est à peine visible de loin (les faisceaux restent)
+      }
     }
     const t = performance.now() / 1000;
     let best = null, bs = 1e9;
@@ -345,9 +366,15 @@ export class Game {
     me.adsT = clamp(me.adsT + (me.ads ? 1 : -1) * dt * (W ? 7 / Math.max(1, W.zoom * 0.5) : 7), 0, 1);
     me.sendT -= dt;
     if (me.sendT <= 0) {
-      me.sendT = 1 / 30;
+      // 20 envois par seconde (l'hôte diffuse ~15 instantanés/s), et rien quand on ne bouge pas,
+      // sauf un rappel toutes les 0,5 s : chaque message coûte ~90 octets d'en-têtes sur un relais TURN.
+      me.sendT = 1 / 20;
       const fl = (ch.onGround ? F.GROUND : 0) | (crouch ? F.CROUCH : 0) | (me.ads ? F.ADS : 0) | (ch.glide ? F.GLIDE : 0) | (me.reloadT > 0 || me.healT > 0 ? F.RELOAD : 0) | (me.sprint ? F.SPRINT : 0);
-      this.app.net.sendBin(encodeState(me.seq, ch.x, ch.y, ch.z, me.yaw, me.pitch, fl));
+      const buf = encodeState(me.seq, ch.x, ch.y, ch.z, me.yaw, me.pitch, fl), u = new Uint8Array(buf), now = performance.now();
+      const prev = this.lastState;
+      if (!prev || now - this.lastStateT > 500 || u.some((v, i) => v !== prev[i])) {
+        this.app.net.sendBin(buf); this.lastState = u; this.lastStateT = now;
+      }
     }
   }
 
@@ -494,8 +521,8 @@ export class Game {
   }
 
   // ================================================================ autres joueurs
-  remoteFire(m) {
-    const [, id, widx, ox, oy, oz, dx, dy, dz, seed, spread] = m, W = WLIST[widx], e = this.ents.get(id);
+  remoteFire(f) {
+    const { id, w: widx, ox, oy, oz, dx, dy, dz, seed, spread } = f, W = WLIST[widx], e = this.ents.get(id);
     if (!W) return;
     const from = _v.set(ox, oy, oz);
     const near = Math.hypot(ox - this.camPos.x, oz - this.camPos.z) < 120;
@@ -541,6 +568,8 @@ export class Game {
       const shown = dist < this.q.view + 20;
       e.ch.root.visible = shown;
       if (!shown) { if (e.tag) e.tag.visible = false; continue; }
+      const sh = dist < CHAR_SHADOW;
+      if (sh !== e.shadow) { e.shadow = sh; e.ch.setShadow(sh); }
       e.ch.root.position.set(e.rx, e.ry, e.rz);
       e.ch.root.rotation.y = e.ryaw;
       e.ch.setWeapon(e.rw === 255 || !WLIST[e.rw] ? null : WLIST[e.rw].id);
