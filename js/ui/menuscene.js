@@ -54,7 +54,7 @@ export class MenuScene {
 
   setCos(cos, weapon) {
     if (weapon) this.weapon = weapon;
-    if (this.char) this.scene.remove(this.char.root);
+    if (this.char) { this.scene.remove(this.char.root); this.char.dispose(); }
     this.char = new Character(cos);
     this.char.setWeapon(this.weapon);
     this.char.root.position.y = 0.18;

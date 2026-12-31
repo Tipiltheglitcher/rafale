@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle } from '../core/util.js';
 import { Geo, setFar, surfMaterial } from '../engine/geo.js';
+import { RigidSkin } from '../engine/batch.js';
 import { getItem, SKIN_TONES, HAIR } from '../data/cosmetics.js';
 import { shade } from '../world/mapgen.js';
 import { WEAPONS } from '../data/weapons.js';
@@ -251,6 +252,13 @@ function getParts(cos) {
     p[k] = { hi: hi[k].build(), get lo() { return g || (g = (lo || (lo = make(true)))[k].build()); } };
   }
   partCache.set(key, p);
+  // les bots changent d'apparence à chaque partie : on oublie les plus anciennes au lieu de les accumuler
+  if (partCache.size > 48) {
+    const [old, q] = partCache.entries().next().value;
+    partCache.delete(old);
+    if (q.skin) q.skin.dispose();
+    for (const k in q) if (q[k] && q[k].hi) q[k].hi.dispose();
+  }
   return p;
 }
 
@@ -320,6 +328,8 @@ export class Character {
     this.shinR = grp(this.legR, 0, -0.44, 0); mesh(P.shin, this.shinR);
     this.legL = grp(this.hips, -0.1, 0, 0); mesh(P.thigh, this.legL);
     this.shinL = grp(this.legL, 0, -0.44, 0); mesh(P.shin, this.shinL);
+    // toutes les pièces fixes sont posées : on les fusionne (1 ou 2 appels de rendu par personnage au lieu d'une quinzaine)
+    this.skin = new RigidSkin(this.root, P);
     this.mount = grp(this.chest, 0.12, 0.2, -0.2);
     this.weapon = null; this.wid = null; this.pistol = false;
     this.phase = Math.random() * 6; this.sp = 0; this.legYaw = 0; this.crouchT = 0; this.airT = 0; this.glideT = 0; this.deadT = 0; this.kick = 0;
@@ -359,6 +369,8 @@ export class Character {
   }
 
   fire() { this.kick = 1; }
+
+  dispose() { this.skin.dispose(); }
 
   /**
    * s = { speed, moveAng, pitch, crouch, air, glide, ads, sprint, reload, dead }

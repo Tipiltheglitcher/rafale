@@ -1,26 +1,29 @@
 // Effets visuels : traçantes, éclairs de bouche, étincelles, impacts, explosions, fumée.
 import * as THREE from 'three';
 import { glowTexture } from '../engine/geo.js';
+import { LiveGroup } from '../engine/batch.js';
 import { lootMesh, lootModels } from '../models/loot.js';
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1), _m = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1);
 
 export class FX {
   constructor(scene) {
     this.scene = scene;
+    // réserve d'effets : ceux qui sont masqués (presque tous, la plupart du temps) ne coûtent rien
+    const pool = (this.pool = new LiveGroup()); scene.add(pool);
     const glow = glowTexture();
     // traçantes
     this.tracerGeo = new THREE.BoxGeometry(1, 1, 1); this.tracerGeo.translate(0, 0, 0.5);
     this.tracers = [];
     for (let i = 0; i < 48; i++) {
       const m = new THREE.Mesh(this.tracerGeo, new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
-      m.visible = false; m.frustumCulled = false; m.userData.life = 0; scene.add(m); this.tracers.push(m);
+      m.visible = false; m.frustumCulled = false; m.userData.life = 0; pool.add(m); this.tracers.push(m);
     }
     // particules (sprites)
     this.parts = [];
     for (let i = 0; i < 260; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
-      s.visible = false; s.userData = { life: 0 }; scene.add(s); this.parts.push(s);
+      s.visible = false; s.userData = { life: 0 }; pool.add(s); this.parts.push(s);
     }
     this.pi = 0;
     // fumée (non additive)
@@ -32,29 +35,34 @@ export class FX {
     this.smoke = [];
     for (let i = 0; i < 90; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false, color: 0x888888 }));
-      s.visible = false; s.userData = { life: 0 }; scene.add(s); this.smoke.push(s);
+      s.visible = false; s.userData = { life: 0 }; pool.add(s); this.smoke.push(s);
     }
     this.si = 0;
     // impacts (traces au mur)
     const dg = new THREE.CircleGeometry(0.06, 8);
-    this.decals = [];
-    for (let i = 0; i < 80; i++) {
-      const m = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ color: 0x18140f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
-      m.visible = false; scene.add(m); this.decals.push(m);
-    }
+    // toutes les traces sont dessinées en un seul appel
+    this.decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x18140f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), 80);
+    // opacité propre à chaque trace (elles s'effacent une par une)
+    this.decalLife = new Float32Array(80);
+    this.decalFade = new THREE.InstancedBufferAttribute(new Float32Array(80).fill(1), 1); dg.setAttribute('fade', this.decalFade);
+    this.decals.material.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'attribute float fade; varying float vFade;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = fade;');
+      sh.fragmentShader = 'varying float vFade;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vFade;');
+    };
+    this.decals.count = 0; this.decals.frustumCulled = false; pool.add(this.decals);
     this.di = 0;
     // onde de choc et trace noircie des explosions
     this.ringGeo = new THREE.RingGeometry(0.86, 1, 40);
     this.rings = [];
     for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-      m.visible = false; m.userData = { life: 0 }; scene.add(m); this.rings.push(m);
+      m.visible = false; m.userData = { life: 0 }; pool.add(m); this.rings.push(m);
     }
     this.ri = 0;
     this.scorch = [];
     for (let i = 0; i < 8; i++) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.smokeTex, color: 0x0c0a08, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
-      m.rotation.x = -Math.PI / 2; m.visible = false; m.userData = { life: 0 }; scene.add(m); this.scorch.push(m);
+      m.rotation.x = -Math.PI / 2; m.visible = false; m.userData = { life: 0 }; pool.add(m); this.scorch.push(m);
     }
     this.ki = 0;
     // lumières dynamiques (bouche du canon, explosions)
@@ -133,11 +141,10 @@ export class FX {
     }
     if (kind === 'world') {
       this._smoke(_v.copy(pos).addScaledVector(n, 0.1), 0.35, 0.6, dust, 0.3);
-      const d = this.decals[this.di++ % this.decals.length];
-      d.position.copy(pos).addScaledVector(n, 0.01);
-      d.quaternion.setFromUnitVectors(_z, n);
-      d.material.opacity = 0.75; d.userData.life = 25;
-      d.visible = true;
+      const d = this.decals, max = d.instanceMatrix.count, i = this.di++ % max;
+      this.decalLife[i] = 25; this.decalFade.array[i] = 1; this.decalFade.needsUpdate = true;
+      d.setMatrixAt(i, _m.compose(_v.copy(pos).addScaledVector(n, 0.01), _q.setFromUnitVectors(_z, n), _one));
+      d.count = Math.min(this.di, max); d.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -169,7 +176,13 @@ export class FX {
 
   update(dt, world, cam) {
     // les traces s'effacent en douceur au lieu de disparaître d'un coup
-    for (const d of this.decals) if (d.visible && (d.userData.life -= dt) < 4) { if (d.userData.life <= 0) d.visible = false; else d.material.opacity = 0.75 * d.userData.life / 4; }
+    let shown = false;
+    for (let i = 0; i < this.decals.count; i++) if (this.decalLife[i] > 0) {
+      const l = (this.decalLife[i] -= dt);
+      if (l > 0) shown = true;
+      if (l < 4) { this.decalFade.array[i] = Math.max(0, l / 4); this.decalFade.needsUpdate = true; }
+    }
+    this.decals.visible = shown;
     for (const s of this.scorch) if (s.visible && (s.userData.life -= dt) < 5) { if (s.userData.life <= 0) s.visible = false; else s.material.opacity = 0.9 * s.userData.life / 5; }
     for (const g of this.rings) if (g.visible) {
       const u = g.userData; u.life -= dt;
@@ -207,5 +220,10 @@ export class FX {
   dispose() {
     for (const p of this.projs.values()) this.scene.remove(p.m);
     this.projs.clear();
+    // libère la mémoire de la carte graphique (sinon elle s'accumule à chaque partie)
+    this.scene.remove(this.pool);
+    for (const o of [...this.tracers, ...this.parts, ...this.smoke, ...this.rings, ...this.scorch, this.decals]) o.material.dispose();
+    for (const o of this.scorch) o.geometry.dispose();
+    for (const o of [this.tracerGeo, this.ringGeo, this.decals.geometry, this.smokeTex, this.decals]) o.dispose();
   }
 }

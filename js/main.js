@@ -42,6 +42,7 @@ class App {
     this.profile = new Profile();
     const cv = $('#c');
     this.renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.debug.checkShaderErrors = false; // cette vérification bloque la page à chaque nouveau shader (erreurs seulement utiles en développement)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;

@@ -1,6 +1,7 @@
 // Assembleur de géométrie : fusionne des primitives colorées (couleur par sommet) en un seul maillage.
 // Les personnages et les armes sont entièrement modélisés par code avec cet outil.
 import * as THREE from 'three';
+import { weld } from './batch.js';
 
 const _m = new THREE.Matrix4(), _n = new THREE.Matrix3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _c = new THREE.Color();
@@ -224,7 +225,7 @@ export class Geo {
     for (let i = 0; i < S.length; i++) S[i] = Math.round(Math.min(1, Math.max(0, this.s[i])) * 255);
     g.setAttribute('surf', new THREE.BufferAttribute(S, 3, true));
     g.computeBoundingSphere(); g.computeBoundingBox();
-    return g;
+    return weld(g);
   }
 }
 
