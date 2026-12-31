@@ -1,25 +1,28 @@
 // Effets visuels : traçantes, éclairs de bouche, étincelles, impacts, explosions, fumée.
 import * as THREE from 'three';
 import { glowTexture } from '../engine/geo.js';
+import { LiveGroup } from '../engine/batch.js';
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1), _m = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1);
 
 export class FX {
   constructor(scene) {
     this.scene = scene;
+    // réserve d'effets : ceux qui sont masqués (presque tous, la plupart du temps) ne coûtent rien
+    const pool = (this.pool = new LiveGroup()); scene.add(pool);
     const glow = glowTexture();
     // traçantes
     this.tracerGeo = new THREE.BoxGeometry(1, 1, 1); this.tracerGeo.translate(0, 0, 0.5);
     this.tracers = [];
     for (let i = 0; i < 48; i++) {
       const m = new THREE.Mesh(this.tracerGeo, new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
-      m.visible = false; m.frustumCulled = false; m.userData.life = 0; scene.add(m); this.tracers.push(m);
+      m.visible = false; m.frustumCulled = false; m.userData.life = 0; pool.add(m); this.tracers.push(m);
     }
     // particules (sprites)
     this.parts = [];
     for (let i = 0; i < 260; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
-      s.visible = false; s.userData = { life: 0 }; scene.add(s); this.parts.push(s);
+      s.visible = false; s.userData = { life: 0 }; pool.add(s); this.parts.push(s);
     }
     this.pi = 0;
     // fumée (non additive)
@@ -31,16 +34,14 @@ export class FX {
     this.smoke = [];
     for (let i = 0; i < 90; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false, color: 0x888888 }));
-      s.visible = false; s.userData = { life: 0 }; scene.add(s); this.smoke.push(s);
+      s.visible = false; s.userData = { life: 0 }; pool.add(s); this.smoke.push(s);
     }
     this.si = 0;
     // impacts (traces au mur)
     const dg = new THREE.CircleGeometry(0.06, 8);
-    this.decals = [];
-    for (let i = 0; i < 80; i++) {
-      const m = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ color: 0x18140f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
-      m.visible = false; scene.add(m); this.decals.push(m);
-    }
+    // toutes les traces sont dessinées en un seul appel
+    this.decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x18140f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), 80);
+    this.decals.count = 0; this.decals.frustumCulled = false; pool.add(this.decals);
     this.di = 0;
     // lumières dynamiques (bouche du canon, explosions)
     this.lights = [];
@@ -112,10 +113,9 @@ export class FX {
     }
     if (kind === 'world') {
       this._smoke(_v.copy(pos).addScaledVector(n, 0.1), 0.35, 0.6, 0x9a9488, 0.3);
-      const d = this.decals[this.di++ % this.decals.length];
-      d.position.copy(pos).addScaledVector(n, 0.01);
-      d.quaternion.setFromUnitVectors(_z, n);
-      d.visible = true;
+      const d = this.decals, max = d.instanceMatrix.count;
+      d.setMatrixAt(this.di++ % max, _m.compose(_v.copy(pos).addScaledVector(n, 0.01), _q.setFromUnitVectors(_z, n), _one));
+      d.count = Math.min(this.di, max); d.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -169,5 +169,9 @@ export class FX {
   dispose() {
     for (const p of this.projs.values()) this.scene.remove(p.m);
     this.projs.clear();
+    // libère la mémoire de la carte graphique (sinon elle s'accumule à chaque partie)
+    this.scene.remove(this.pool);
+    for (const o of [...this.tracers, ...this.parts, ...this.smoke, this.decals]) o.material.dispose();
+    for (const o of [this.tracerGeo, this.rocketGeo, this.grenGeo, this.decals.geometry, this.projMat, this.smokeTex, this.decals]) o.dispose();
   }
 }

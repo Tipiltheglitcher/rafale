@@ -10,6 +10,7 @@ import { WEAPONS, WLIST, RARITY, AMMO, pelletDir, rayPlayer, MAX_RANGE } from '.
 import { getItem, sanitizeCos } from '../data/cosmetics.js';
 import { QUALITY } from '../data/profile.js';
 import { Geo, glowTexture } from '../engine/geo.js';
+import { InstanceBatch, LiveGroup } from '../engine/batch.js';
 import { F, encodeState, decodeSnap } from './proto.js';
 import { FX } from './fx.js';
 import { Hud, renderMapImage } from '../ui/hud.js';
@@ -94,8 +95,9 @@ export class Game {
     this.camPos = new THREE.Vector3(sp[0], sp[1], sp[2]); this.camYaw = sp[3];
     this.curSpread = 0; this.scoped = false; this.sprinting = false;
 
-    // butin
-    this.lootGroup = new THREE.Group(); this.scene.add(this.lootGroup);
+    // butin (modèles identiques dessinés ensemble ; lootGroup ne contient que les halos et faisceaux)
+    this.lootGroup = new LiveGroup(); this.scene.add(this.lootGroup);
+    this.lootBatch = new InstanceBatch(this.scene);
     this.loot = new Map();
     for (const l of info.loot) this.addLoot(l);
     this.lootT = 0; this.promptLoot = null;
@@ -115,10 +117,30 @@ export class Game {
     this.zoneMesh.frustumCulled = false; this.zoneMesh.renderOrder = 3;
     this.scene.add(this.zoneMesh);
 
-    this.fx.prewarm(app.renderer, this.scene, this.cam);
+    // personnages construits pendant le chargement plutôt qu'en pleine partie (évite les à-coups à leur première apparition)
+    this.charGroup = new LiveGroup(); this.scene.add(this.charGroup);
+    for (const e of this.ents.values()) if (e.id !== info.you) { this.makeChar(e); e.ch.root.visible = false; if (e.tag) e.tag.visible = false; }
+    this.prewarm();
     this.hud = new Hud(this);
     if (info.mode === 'br') this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Battle royale ${['', 'solo', 'duo', 'trio', 'escouade'][info.ts]} — soyez le dernier debout</small>`, 'big', 5);
     else this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Chacun pour soi — premier à ${info.score} éliminations</small>`, 'big', 5);
+  }
+
+  /** Prépare tous les shaders pendant l'écran de chargement : sinon la partie se fige un instant à chaque nouveau type d'objet. */
+  prewarm() {
+    const r = this.app.renderer, cam = this.cam, e = [...this.ents.values()].find((x) => x.ch);
+    cam.position.set(this.me.ch.x, this.me.ch.y + EYE, this.me.ch.z); cam.rotation.set(0, this.me.yaw, 0); cam.updateMatrixWorld();
+    // un personnage armé devant la caméra et une bonne partie du butin, dessinés une fois avec leurs ombres
+    if (e) { e.ch.root.position.set(cam.position.x - Math.sin(this.me.yaw) * 4, this.me.ch.y, cam.position.z - Math.cos(this.me.yaw) * 4); e.ch.setWeapon(WLIST[0].id); e.ch.root.visible = true; }
+    for (const L of this.loot.values()) L.inst.visible = L.inst.shadow = true;
+    this.lootBatch.update(cam);
+    this.view.update(cam);
+    this.fx.prewarm(r, this.scene, cam);
+    this.buildVM(WLIST[0].id);
+    try { r.render(this.scene, cam); r.render(this.vmScene, this.vmCam); } catch (err) { console.error(err); }
+    this.vmRoot.clear(); this.vmGun = null; this.vmHolder = null; this.vmWid = undefined; this.me.switchT = 0;
+    if (e) { e.ch.root.visible = false; e.ch.setWeapon(null); }
+    for (const L of this.loot.values()) L.inst.visible = L.inst.shadow = false;
   }
 
   /** Distance d'affichage : au-delà du brouillard, tout est de la couleur du ciel, donc rien n'est dessiné. */
@@ -234,7 +256,7 @@ export class Game {
         break;
       }
       case 'end': this.over = true; this.me.ads = false; this.app.onMatchEnd(m[1]); break;
-      case 'left': { const e = this.ents.get(m[1]); if (e) { if (e.ch) this.scene.remove(e.ch.root); if (e.tag) this.scene.remove(e.tag); this.ents.delete(m[1]); } break; }
+      case 'left': { const e = this.ents.get(m[1]); if (e) { this.dropChar(e); this.ents.delete(m[1]); } break; }
     }
   }
 
@@ -254,16 +276,16 @@ export class Game {
     } else if (k === 'm') { g.add(new THREE.Mesh(A.med, A.mat)); label = 'Trousse de soins'; color = '#ff6a6a'; }
     else { g.add(new THREE.Mesh(A.cell, A.mat)); label = 'Cellule de bouclier'; color = '#4fd9e8'; }
     g.position.set(x, y + 0.32, z);
-    const meshes = [];
-    g.traverse((o) => { if (o.isMesh && !o.material.transparent) { o.castShadow = false; meshes.push(o); } });
-    this.lootGroup.add(g);
-    this.loot.set(id, { id, k, a, b, x, y, z, g, spin, label, color, ph: Math.random() * 6, meshes, shadow: false, halo });
+    const inst = this.lootBatch.add(g);
+    g.visible = false; this.lootT = 0; // affiché dès la prochaine image s'il est assez proche
+    if (g.children.length) this.lootGroup.add(g);
+    this.loot.set(id, { id, k, a, b, x, y, z, g, spin, label, color, ph: Math.random() * 6, inst, halo });
   }
 
   removeLoot(id) {
     const L = this.loot.get(id);
     if (!L) return;
-    this.lootGroup.remove(L.g);
+    this.lootGroup.remove(L.g); this.lootBatch.remove(L.inst);
     this.loot.delete(id);
   }
 
@@ -274,10 +296,9 @@ export class Game {
       this.lootT = 0.25;
       for (const L of this.loot.values()) {
         const d2 = (L.x - cp.x) ** 2 + (L.z - cp.z) ** 2;
-        L.g.visible = d2 < 95 * 95;
+        L.g.visible = L.inst.visible = d2 < 95 * 95;
         // ombre seulement pour le butin proche (des centaines d'objets sinon, dessinés une 2e fois pour les ombres)
-        const sh = d2 < LOOT_SHADOW * LOOT_SHADOW;
-        if (sh !== L.shadow) { L.shadow = sh; for (const m of L.meshes) m.castShadow = sh; }
+        L.inst.shadow = d2 < LOOT_SHADOW * LOOT_SHADOW;
         if (L.halo) L.halo.visible = d2 < 45 * 45; // le halo au sol est à peine visible de loin (les faisceaux restent)
       }
     }
@@ -295,6 +316,7 @@ export class Game {
       const s = d - facing * 1.2;
       if (s < bs) { bs = s; best = L; }
     }
+    this.lootBatch.update(this.cam);
     this.promptLoot = best;
     if (best && this.inv) {
       const key = this.app.input.label(this.app.profile.settings.keys.use);
@@ -538,6 +560,15 @@ export class Game {
     this.app.sound.shot(W.cls, ox, oy, oz, false);
   }
 
+  makeChar(e) {
+    e.ch = new Character(e.cos); this.charGroup.add(e.ch.root);
+    if (e.team === this.myTeam && this.info.mode === 'br' && this.info.ts > 1) { e.tag = nameSprite(e.name); this.charGroup.add(e.tag); }
+  }
+  dropChar(e) {
+    if (e.ch) { this.charGroup.remove(e.ch.root); e.ch.dispose(); e.ch = null; }
+    if (e.tag) { this.charGroup.remove(e.tag); e.tag.material.map.dispose(); e.tag.material.dispose(); e.tag = null; }
+  }
+
   updateEnts(dt) {
     const now = performance.now(), rt = now + (this.offset ?? 0) - 110, me = this.me;
     for (const e of this.ents.values()) {
@@ -560,10 +591,7 @@ export class Game {
         e.rfl = c.fl; e.rw = c.w;
         while (b.length > 3 && b[1].t < rt - 300) b.shift();
       } else { e.vx = 0; e.vz = 0; }
-      if (!e.ch) {
-        e.ch = new Character(e.cos); this.scene.add(e.ch.root);
-        if (e.team === this.myTeam && this.info.mode === 'br' && this.info.ts > 1) { e.tag = nameSprite(e.name); this.scene.add(e.tag); }
-      }
+      if (!e.ch) this.makeChar(e);
       const dist = Math.hypot(e.rx - this.camPos.x, e.rz - this.camPos.z);
       const shown = dist < this.q.view + 20;
       e.ch.root.visible = shown;
@@ -717,6 +745,8 @@ export class Game {
   dispose() {
     this.hud.dispose();
     this.fx.dispose();
+    this.lootBatch.dispose();
+    for (const e of this.ents.values()) this.dropChar(e);
     this.view.dispose(this.scene);
     this.zoneMesh.geometry.dispose(); this.zoneMat.dispose();
     this.scene.clear(); this.vmScene.clear();

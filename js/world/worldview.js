@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, fbm, lerp, mulberry32 } from '../core/util.js';
 import { Geo, glowTexture } from '../engine/geo.js';
+import { depthMaterial } from '../engine/batch.js';
 import { topAt } from './world.js';
 
 // ---------------------------------------------------------------- textures procédurales
@@ -88,7 +89,7 @@ const KINDS = {
 
 // ---------------------------------------------------------------- lot de faces (bâtiments)
 class Batch {
-  constructor(uv) { this.p = []; this.n = []; this.c = []; this.u = []; this.uv = uv; }
+  constructor(uv) { this.i = []; this.p = []; this.n = []; this.c = []; this.u = []; this.uv = uv; }
   face(v, col, ao) {
     // v = 4 sommets [x,y,z] dans le sens trigo vu de l'extérieur
     const e1x = v[1][0] - v[0][0], e1y = v[1][1] - v[0][1], e1z = v[1][2] - v[0][2];
@@ -104,7 +105,9 @@ class Batch {
     const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz), s = this.uv;
     let ymin = 1e9;
     if (ao) for (const q of v) if (q[1] < ymin) ymin = q[1];
-    for (const i of [0, 1, 2, 0, 2, 3]) {
+    const o = this.p.length / 3;
+    this.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    for (let i = 0; i < 4; i++) {
       const q = v[i];
       this.p.push(q[0], q[1], q[2]); this.n.push(nx, ny, nz);
       const f = ao && q[1] - ymin < 0.01 ? 0.72 : 1;
@@ -145,7 +148,9 @@ class Batch {
       const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
       const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
       const quad = [[cx + c0 * r, b.y0, cz + s0 * r, c0, s0], [cx + c1 * r, b.y0, cz + s1 * r, c1, s1], [cx + c1 * r, b.y1, cz + s1 * r, c1, s1], [cx + c0 * r, b.y1, cz + s0 * r, c0, s0]];
-      for (const k of [0, 2, 1, 0, 3, 2]) {
+      const o = this.p.length / 3;
+      this.i.push(o, o + 2, o + 1, o, o + 3, o + 2, o + 4, o + 5, o + 6);
+      for (let k = 0; k < 4; k++) {
         const q = quad[k], f = q[1] === b.y0 && h > 0.8 ? 0.74 : 1;
         this.p.push(q[0], q[1], q[2]); this.n.push(q[3], 0, q[4]); this.c.push(col.r * f, col.g * f, col.b * f);
         this.u.push(((k === 1 || k === 2 ? i + 1 : i) / seg) * Math.PI * 2 * r * s, q[1] * s);
@@ -161,6 +166,7 @@ class Batch {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
+    g.setIndex(this.i);
     g.computeBoundingSphere();
     return g;
   }
@@ -322,7 +328,7 @@ export class WorldView {
             im.setMatrixAt(i, _m4);
             const f = 0.82 + rng() * 0.3; im.setColorAt(i, _col.setRGB(f, f, f * (0.94 + rng() * 0.1)));
           });
-          im.castShadow = !NO_SHADOW[t]; im.receiveShadow = true;
+          im.customDepthMaterial = depthMaterial('decor'); im.castShadow = !NO_SHADOW[t]; im.receiveShadow = true;
           im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
           this.group.add(im);
         }
@@ -353,7 +359,7 @@ export class WorldView {
     const skyMat = track(new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { top: { value: new THREE.Color(env.skyTop) }, hor: { value: new THREE.Color(env.skyHor) }, sun: { value: sunDir }, sunCol: { value: new THREE.Color(env.sun.color) }, night: { value: env.night ? 1 : 0 } },
-      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = (projectionMatrix * modelViewMatrix * vec4(position,1.0)).xyww; }',
       fragmentShader: `varying vec3 d; uniform vec3 top; uniform vec3 hor; uniform vec3 sun; uniform vec3 sunCol; uniform float night;
         void main(){ vec3 n = normalize(d); float t = pow(clamp(n.y, 0.0, 1.0), 0.55); vec3 c = mix(hor, top, t);
           if (n.y < 0.0) c = mix(hor, hor * 0.55, clamp(-n.y * 4.0, 0.0, 1.0));
@@ -366,6 +372,7 @@ export class WorldView {
     }));
     const sky = new THREE.Mesh(track(new THREE.SphereGeometry(900, 24, 14)), skyMat);
     sky.frustumCulled = false; this.sky = sky;
+    sky.renderOrder = 1; // dessiné après le décor, au plan le plus lointain : seuls les pixels encore vides sont calculés
     this.group.add(sky);
     if (env.night) {
       const r = mulberry32(99), sp = new Float32Array(900 * 3);
@@ -389,13 +396,13 @@ export class WorldView {
     this.group.add(this.hemi, this.sun, this.sun.target);
     this.fog = new THREE.Fog(env.fog[0], env.fog[1], env.fog[2]);
 
-    // --- réflexions : carte d'environnement tirée du ciel
-    if (renderer) {
-      const pm = new THREE.PMREMGenerator(renderer), es = new THREE.Scene();
-      es.add(new THREE.Mesh(sky.geometry, skyMat));
-      this.envMap = pm.fromScene(es, 0.04).texture;
-      pm.dispose();
-    }
+    // le décor ne bouge pas : inutile de recalculer sa position à chaque image (sauf ciel, étoiles et soleil, voir update)
+    this.group.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = o === this.sky || o === this.stars || o === this.sun || o === this.sun.target; });
+
+    // Pas de carte d'environnement : celle d'avant était entièrement noire (ciel de 900 m de rayon, au-delà des 100 m
+    // rendus par PMREMGenerator). Elle ne changeait rien à l'image mais ajoutait ses lectures de texture à chaque pixel.
+    // Pour de vrais reflets du ciel : la recréer ici avec une sphère de rayon < 100 (la scène sera nettement plus claire).
+    this.envMap = null;
   }
 
   addTo(scene) {
@@ -426,6 +433,7 @@ export class WorldView {
     scene.fog = null; scene.environment = null;
     for (const d of this.disposables) d.dispose();
     if (this.envMap) this.envMap.dispose();
+    this.sun.dispose(); // libère aussi la texture d'ombres (2048² ou plus), jusqu'ici perdue à chaque partie
     this.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
   }
 }
