@@ -6,6 +6,11 @@
 <title>RAFALE — jeu de tir multijoueur</title>
 <meta name="description" content="RAFALE : jeu de tir 3D gratuit dans le navigateur. Battle royale solo, duo, trio ou escouade et JcJ chacun pour soi, jusqu'à 16 joueurs par salon avec un simple code.">
 <meta name="theme-color" content="#0d1015">
+<meta property="og:title" content="RAFALE — jeu de tir multijoueur">
+<meta property="og:description" content="Battle royale et chacun pour soi dans le navigateur, gratuit, jusqu’à 16 joueurs par salon avec un simple code.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tipiltheglitcher.github.io/rafale/img/maps/neon.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230d1015'/%3E%3Cpath d='M14 46 34 14h8L26 40h18l-4 6z' fill='%23ff7a2a'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -50,7 +55,7 @@
       <h3>Mode</h3><div id="play-modes" class="modes"></div>
       <h3>Carte</h3><div id="play-maps" class="maps"></div>
       <div class="two">
-        <label>Bots <output id="play-botsv"></output><input type="range" id="play-bots" min="1" max="23"></label>
+        <label><span>Bots <output id="play-botsv"></output></span><input type="range" id="play-bots" min="1" max="23"></label>
         <label>Difficulté<div id="play-diff" class="seg small"></div></label>
       </div>
       <div class="go"><button class="btn primary xl" id="play-go">Lancer la partie</button></div>
@@ -96,11 +101,12 @@
   <section id="s-settings" class="screen"><div class="panel center" id="setbox"></div></section>
   <section id="s-game" class="screen"></section>
 
-  <div id="loading"><div><small>Chargement de la carte</small><b></b><span></span><i class="spin"></i></div></div>
+  <div id="loading"><div><small>Chargement de la carte</small><b></b><span></span><i class="spin"></i><em></em></div></div>
   <div id="pause">
     <div class="pbox">
       <h2>Pause</h2>
       <button class="btn primary xl" id="pause-resume">Reprendre</button>
+      <p id="pause-note" class="note"></p>
       <div id="pause-help" class="help"></div>
       <div class="pacts"><button class="btn" id="pause-settings">Paramètres</button><span id="pause-acts"></span></div>
     </div>

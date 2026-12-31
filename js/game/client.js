@@ -13,6 +13,7 @@ import { QUALITY } from '../data/profile.js';
 import { glowTexture, setFar } from '../engine/geo.js';
 import { F, encodeState, decodeSnap } from './proto.js';
 import { FX } from './fx.js';
+import { Weather } from './weather.js';
 import { Hud, renderMapImage } from '../ui/hud.js';
 import { clamp, lerp, angDiff, esc } from '../core/util.js';
 
@@ -49,6 +50,8 @@ export class Game {
     this.cam.rotation.order = 'YXZ';
     this.setViewDistance(q.view);
     this.fx = new FX(this.scene);
+    this.weather = new Weather(this.world, st.weather ? (st.quality === 'low' ? 0.4 : 1) : 0);
+    if (this.weather.mesh) this.scene.add(this.weather.mesh);
     this.mapImg = renderMapImage(this.world);
 
     // vue de l'arme (scène séparée, dessinée par-dessus)
@@ -73,10 +76,10 @@ export class Game {
     this.me = {
       id: info.you, ch: { x: sp[0], y: sp[1], z: sp[2], vx: 0, vy: 0, vz: 0, onGround: false, h: PH, glide: !!info.glide }, yaw: sp[3], pitch: -0.15,
       alive: true, hp: 100, sh: 0, seq: 0, eye: EYE, crouch: false, wantCrouch: false, ads: false, adsT: 0, sprint: false, slot: 0, fireT: 0, burst: 0,
-      reloadT: 0, reloadDur: 0, switchT: 0, bloom: 0, healT: 0, healDur: 0, healK: '', stepAcc: 0, bobT: 0, sendT: 0, kills: 0, kick: 0, sway: 0, swayY: 0, awaitRl: false, slotT: 0,
+      reloadT: 0, reloadDur: 0, switchT: 0, bloom: 0, healT: 0, healDur: 0, healK: '', stepAcc: 0, bobT: 0, sendT: 0, kills: 0, kick: 0, sway: 0, swayY: 0, awaitRl: false, slotT: 0, streak: 0, streakT: 0, respawnAt: 0,
     };
     this.inv = null;
-    this.offset = null; this.snapStamp = 0; this.matchTime = 0;
+    this.offset = null; this.lastFrame = performance.now(); this.snapStamp = 0; this.matchTime = 0;
     this.aliveN = this.ents.size; this.teamsN = 0;
     this.zone = info.zone; this.outside = false;
     this.over = false; this.shake = 0; this.spectating = false; this.specId = 0; this.specYaw = 0; this.specPitch = 0.25;
@@ -106,6 +109,7 @@ export class Game {
 
     this.fx.prewarm(app.renderer, this.scene, this.cam);
     this.hud = new Hud(this);
+    this.sfx = new Soundscape(this);
     if (info.mode === 'br') this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Battle royale ${['', 'solo', 'duo', 'trio', 'escouade'][info.ts]} — soyez le dernier debout</small>`, 'big', 5);
     else this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Chacun pour soi — premier à ${info.score} éliminations</small>`, 'big', 5);
   }
@@ -128,8 +132,8 @@ export class Game {
         if (a && b && a.id === b.id && !me.awaitRl && b.mag > a.mag) b.mag = a.mag;
       }
       if (me.reloadT > 0) { const a = old.w[me.slot], b = inv.w[me.slot]; if (a && b && a.id === b.id) { b.mag = a.mag; inv.ammo = { ...inv.ammo }; } }
-      const got = inv.med > old.med || inv.cell > old.cell || inv.w.some((w, i) => w && (!old.w[i] || old.w[i].id !== w.id)) || Object.keys(inv.ammo).some((k) => inv.ammo[k] > old.ammo[k] && !me.awaitRl);
-      if (got) this.app.sound.pickup();
+      const got = inv.w.some((w, i) => w && (!old.w[i] || old.w[i].id !== w.id)) ? 'gun' : inv.med > old.med || inv.cell > old.cell ? 'item' : Object.keys(inv.ammo).some((k) => inv.ammo[k] > old.ammo[k] && !me.awaitRl) ? 'ammo' : '';
+      if (got) this.app.sound.pickup(got);
     }
     me.awaitRl = false;
     if (performance.now() - me.slotT > 600 || !inv.w[me.slot]) me.slot = inv.slot;
@@ -179,7 +183,7 @@ export class Game {
         if (by && by !== me.id) {
           const a = Math.atan2(-(bx - me.ch.x), -(bz - me.ch.z));
           hud.damageDir(-angDiff(me.yaw, a));
-        } else hud.damageDir(Math.PI);
+        } else hud.hurtFlash(); // zone ou sa propre explosion : aucune direction à indiquer
         if (me.sh > 0) snd.shieldHit(); else snd.hurt();
         break;
       }
@@ -187,8 +191,13 @@ export class Game {
         const [, kid, vid, wid, head] = m, K = this.ents.get(kid), V = this.ents.get(vid);
         if (V) { V.deaths++; V.alive = false; if (vid !== me.id && V.buf.length) { V.dead = true; V.deadAt = performance.now(); } }
         if (K && kid !== vid) K.kills++;
-        hud.feed(K && kid !== vid ? K.name : null, V ? V.name : '?', wid, head, kid === me.id || vid === me.id);
-        if (kid === me.id && vid !== me.id) { me.kills++; hud.notice(`<b>${esc(V ? V.name : '')}</b> éliminé${head ? ' <i>tir à la tête</i>' : ''}`, 'kill', 1.8); snd.kill(); }
+        hud.feed(K && kid !== vid ? K : null, V, wid, head);
+        if (kid === me.id && vid !== me.id) {
+          const now = performance.now();
+          me.kills++; me.streak = now - me.streakT < 5000 ? me.streak + 1 : 1; me.streakT = now;
+          const multi = me.streak > 1 ? `<em>${['Double', 'Triple', 'Quadruple'][me.streak - 2] || 'Multi'} élimination</em>` : '';
+          hud.notice(`${multi}<span><b>${esc(V ? V.name : '')}</b> éliminé${head ? ' <i>tir à la tête</i>' : ''}</span>`, 'kill', multi ? 2.4 : 1.8); snd.kill();
+        }
         if (vid === me.id) this.die(kid);
         break;
       }
@@ -205,19 +214,20 @@ export class Game {
       case 'ld': this.removeLoot(m[1]); break;
       case 'zone': {
         this.zone = m[1];
-        if (this.zone.i > 0 || this.info.mode === 'br') { snd.zone(); hud.notice(this.zone.i === 0 ? 'La zone est apparue — elle se refermera bientôt' : 'La zone va se refermer', 'zone', 3.5); }
+        // la toute première zone arrive au lancement : ne pas remplacer le titre de la carte
+        if (this.zone.i > 0) { snd.zone(); hud.notice(this.zone.done ? 'Zone finale' : 'Nouvelle zone sûre — rejoignez le cercle blanc', 'zone', 3.5); }
         break;
       }
       case 'alive': this.aliveN = m[1]; this.teamsN = m[2]; break;
       case 'proj': {
         const [, pid, oid, widx, x, y, z, vx, vy, vz] = m, W = WLIST[widx];
         this.fx.addProj(pid, W ? W.proj : 'rocket', _v.set(x, y, z), _v2.set(vx, vy, vz));
-        if (oid !== me.id) { snd.shot('launcher', x, y, z, false); const e = this.ents.get(oid); if (e && e.ch) e.ch.fire(); }
+        if (oid !== me.id) { if (W) snd.shot(W.id, x, y, z, false); const e = this.ents.get(oid); if (e && e.ch) e.ch.fire(); }
         break;
       }
       case 'boom': {
         const [, pid, x, y, z, R] = m;
-        this.fx.removeProj(pid); this.fx.explosion(_v.set(x, y, z), R); snd.boom(x, y, z);
+        this.fx.removeProj(pid); this.fx.explosion(_v.set(x, y, z), R, this.world.groundAt(x, z, y + 0.1)); snd.boom(x, y, z);
         const d = Math.hypot(x - this.camPos.x, y - this.camPos.y, z - this.camPos.z);
         this.shake = Math.max(this.shake, clamp(1.2 - d / 30, 0, 1));
         break;
@@ -290,10 +300,13 @@ export class Game {
       const verb = full ? `Échanger <i>${esc(WEAPONS[this.inv.w[me.slot].id].name)}</i> contre` : 'Ramasser';
       const rar = best.k === 'w' ? ` <small>${RARITY[best.b].name}</small>` : '';
       this.hud.prompt(`<kbd>${esc(key)}</kbd> ${verb} <b style="color:${best.color}">${esc(best.label)}</b>${rar}`);
-    } else this.hud.prompt('');
+    } else if (me.alive) this.hud.prompt(''); // en mode spectateur, le texte est celui de la caméra
   }
 
   // ================================================================ joueur local
+  /** Couleur de poussière de la carte (impacts, atterrissages). */
+  dustColor() { return this.world.def.ground.c[1]; }
+
   curItem() { return this.inv && this.me.alive ? this.inv.w[this.me.slot] : null; }
   curW() { const it = this.curItem(); return it ? WEAPONS[it.id] : null; }
 
@@ -340,15 +353,16 @@ export class Game {
     if (me.healT > 0) speed = Math.min(speed, 2.4);
     if (ch.inWater) speed *= 0.65;
     const jump = active && I.hit('jump') && !ch.glide && !crouch;
+    const fallV = ch.vy;
     this.world.stepChar(ch, wx, wz, l > 0 ? speed : 0, jump, dt);
-    if (ch.landed) { ch.landed = false; this.app.sound.land(); me.kick = Math.max(me.kick, 0.4); }
+    if (ch.landed) { ch.landed = false; this.app.sound.land(); if (fallV < -6) this.fx.dust(_v.set(ch.x, ch.y + 0.1, ch.z), this.dustColor(), clamp(-fallV / 12, 0.5, 1.3)); me.kick = Math.max(me.kick, 0.4); }
     ch.jumped = false;
     me.sprint = sprint && l > 0;
     this.sprinting = me.sprint;
     const hs = Math.hypot(ch.vx, ch.vz);
     if (ch.onGround && hs > 1) {
       me.stepAcc += hs * dt; me.bobT += hs * dt * 1.9;
-      if (me.stepAcc > (me.sprint ? 2.5 : 2.0)) { me.stepAcc = 0; this.app.sound.step(0, 0, 0, true, crouch); }
+      if (me.stepAcc > (me.sprint ? 2.5 : 2.0)) { me.stepAcc = 0; this.sfx.step(crouch, me.sprint); }
     }
     me.eye = lerp(me.eye, crouch ? EYE_C : EYE, 1 - Math.exp(-14 * dt));
     me.adsT = clamp(me.adsT + (me.ads ? 1 : -1) * dt * (W ? 7 / Math.max(1, W.zoom * 0.5) : 7), 0, 1);
@@ -378,8 +392,7 @@ export class Game {
     const W = WEAPONS[it.id];
     if (it.mag >= W.mag || this.inv.ammo[W.ammo] <= 0) return;
     me.reloadDur = me.reloadT = W.reload * RARITY[it.r].rl;
-    me.burst = 0; me.rlStep = 0;
-    this.app.sound.reload(0);
+    me.burst = 0;
   }
 
   startHeal(k) {
@@ -422,13 +435,12 @@ export class Game {
     if (me.reloadT > 0) {
       me.reloadT -= dt;
       const p = 1 - me.reloadT / me.reloadDur;
-      if (me.rlStep === 0 && p > 0.45) { me.rlStep = 1; snd.reload(1); }
       this.hud.progress(p, 'Rechargement');
       if (me.reloadT <= 0) {
         const n = Math.min(W.mag - it.mag, inv.ammo[W.ammo]);
         it.mag += n; inv.ammo[W.ammo] -= n;
         me.awaitRl = true; this.app.net.send(['rl', me.slot]);
-        this.hud.progress(null); snd.reload(0);
+        this.hud.progress(null);
       }
     } else if (me.healT <= 0) this.hud.progress(null);
     const trig = active && I.mb[0], edge = active && I.mbEdge[0];
@@ -481,7 +493,7 @@ export class Game {
           if (head) h[1]++; else h[2]++;
           hits.set(best.id, h);
           this.fx.impact(end, _n.set(-_d[0], -_d[1], -_d[2]), best.sh > 0 ? 'shield' : 'flesh');
-        } else if (wh && t < MAX_RANGE - 1) this.fx.impact(end, _n, 'world');
+        } else if (wh && t < MAX_RANGE - 1) this.fx.impact(end, _n, 'world', this.dustColor());
         if (i < 5) this.fx.tracer(muzzle, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.022, W.beam ? 0.4 : 0.06);
       }
       this.app.net.send(['s', me.slot, r2(o.x), r2(o.y), r2(o.z), r3(dir.x), r3(dir.y), r3(dir.z), seed, r2(spread), [...hits.values()]]);
@@ -491,9 +503,9 @@ export class Game {
     me.yaw += (Math.random() - 0.5) * rk * 0.003;
     me.kick = Math.min(1.6, me.kick + 0.3 + rk * 0.07);
     this.shake = Math.max(this.shake, Math.min(0.35, rk * 0.04));
-    snd.shot(W.cls, 0, 0, 0, true);
+    snd.shot(W.id, 0, 0, 0, true, it.mag / W.mag);
     this.fx.muzzle(muzzle, W.cls === 'shotgun' || W.cls === 'sniper' || W.cls === 'launcher');
-    if (it.mag === 0 && this.inv.ammo[W.ammo] > 0) setTimeout(() => { if (this.me.burst === 0) this.startReload(); }, 250);
+    if (it.mag === 0 && this.inv.ammo[W.ammo] > 0) setTimeout(() => { if (this.me.burst === 0 && this.curItem() && this.curItem().mag === 0) this.startReload(); }, 250); // pas si l'arme a changé entre-temps
   }
 
   die(kid) {
@@ -504,8 +516,8 @@ export class Game {
     const by = K && kid !== me.id ? ` par <b>${esc(K.name)}</b>` : '';
     if (this.info.mode === 'br') {
       const place = this.info.ts === 1 ? `Classement : <b>#${this.aliveN}</b><br>` : '';
-      this.hud.death(`Éliminé${by}`, `${place}Vous observez la suite de la partie — clic gauche pour changer de joueur.`, [['Quitter la partie', () => this.app.leaveMatch()]]);
-    } else this.hud.death(`Éliminé${by}`, 'Réapparition dans quelques secondes…', []);
+      this.hud.death(`Éliminé${by}`, `${place}Vous observez la suite de la partie — clic gauche pour changer de joueur, Échap pour quitter.`);
+    } else { me.respawnAt = this.matchTime + 3; this.hud.death(`Éliminé${by}`, 'Réapparition dans <b class="cd">3</b> s'); }
   }
 
   // ================================================================ autres joueurs
@@ -521,9 +533,10 @@ export class Game {
       const t = this.world.raycast(ox, oy, oz, _d[0], _d[1], _d[2], MAX_RANGE, _info);
       const end = _v4.set(ox + _d[0] * t, oy + _d[1] * t, oz + _d[2] * t);
       this.fx.tracer(from, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.02, W.beam ? 0.4 : 0.06);
-      if (_info.hit && t < MAX_RANGE - 1) this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world');
+      if (_info.hit && t < MAX_RANGE - 1) this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world', this.dustColor());
     }
-    this.app.sound.shot(W.cls, ox, oy, oz, false);
+    this.sfx.bullet(e, W, ox, oy, oz, dx, dy, dz);
+    this.app.sound.shot(W.id, ox, oy, oz, false);
   }
 
   updateEnts(dt) {
@@ -569,7 +582,7 @@ export class Game {
       if (e.tag) { e.tag.visible = !e.dead; e.tag.position.set(e.rx, e.ry + 2.25, e.rz); }
       if (!e.dead && fl & F.GROUND && sp > 1.2 && !(fl & F.CROUCH)) {
         e.stepAcc += sp * dt;
-        if (e.stepAcc > 2.2) { e.stepAcc = 0; if (dist < 35) this.app.sound.step(e.rx, e.ry, e.rz, false, false); }
+        if (e.stepAcc > 2.2) { e.stepAcc = 0; if (dist < 35) this.sfx.otherStep(e, !!(fl & F.SPRINT)); }
       }
     }
   }
@@ -623,7 +636,7 @@ export class Game {
       if (t && t.vis) {
         const tx = t.rx, ty = t.ry + 1.6, tz = t.rz, cp = Math.cos(this.specPitch);
         let dx = Math.sin(this.specYaw) * cp, dy = Math.sin(this.specPitch), dz = Math.cos(this.specYaw) * cp;
-        const d = Math.min(4.2, this.world.raycast(tx, ty, tz, dx, dy, dz, 4.2) - 0.3);
+        const d = clamp(this.world.raycast(tx, ty, tz, dx, dy, dz, 4.5) - 0.3, 0.3, 4.2);
         cam.position.set(tx + dx * d, ty + dy * d, tz + dz * d);
         cam.lookAt(tx, ty, tz);
         this.camPos.set(tx, t.ry, tz); this.camYaw = t.ryaw;
@@ -634,7 +647,7 @@ export class Game {
     cam.aspect = innerWidth / innerHeight;
     cam.updateProjectionMatrix();
     const L = this.app.sound.listener;
-    L.x = cam.position.x; L.y = cam.position.y; L.z = cam.position.z; L.yaw = me.alive ? me.yaw : this.specYaw + Math.PI;
+    L.x = cam.position.x; L.y = cam.position.y; L.z = cam.position.z; L.yaw = me.alive ? me.yaw : this.specYaw;
   }
 
   buildVM(wid) {
@@ -688,6 +701,10 @@ export class Game {
 
   // ================================================================ boucle
   frame(dt) {
+    // Pause d'une partie solo : l'hôte n'avance plus, l'horloge locale doit donc s'arrêter elle aussi.
+    const now = performance.now();
+    if (this.app.paused) { if (this.offset !== null) this.offset -= now - this.lastFrame; dt = 0; }
+    this.lastFrame = now;
     this.matchTime = this.offset === null ? 0 : (performance.now() + this.offset) / 1000;
     this.updateMe(dt);
     this.updateWeapon(dt);
@@ -695,8 +712,10 @@ export class Game {
     this.updateEnts(dt);
     this.updateLoot(dt);
     this.updateZone(dt);
+    this.sfx.update(dt);
     this.updateVM(dt);
-    this.fx.update(dt, this.world);
+    this.fx.update(dt, this.world, this.cam);
+    this.weather.update(dt, this.cam);
     this.view.update(this.cam);
     this.hud.update(dt);
     const r = this.app.renderer;
@@ -706,7 +725,9 @@ export class Game {
 
   dispose() {
     this.hud.dispose();
+    this.sfx.dispose();
     this.fx.dispose();
+    this.weather.dispose();
     this.view.dispose(this.scene);
     this.zoneMesh.geometry.dispose(); this.zoneMat.dispose();
     this.scene.clear(); this.vmScene.clear();
