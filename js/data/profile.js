@@ -12,11 +12,12 @@ export const ACTIONS = [
   ['map', 'Carte', 'KeyM'], ['score', 'Tableau des scores', 'Tab'], ['chat', 'Discussion', 'Enter'],
 ];
 
+// lod : multiplie les distances où les modèles détaillés sont affichés
 export const QUALITY = {
-  low: { name: 'Basse', pr: 0.75, shadows: 0, view: 220 },
-  medium: { name: 'Moyenne', pr: 1, shadows: 1024, view: 300 },
-  high: { name: 'Haute', pr: 1.25, shadows: 2048, view: 400 },
-  ultra: { name: 'Ultra', pr: 2, shadows: 4096, view: 470 },
+  low: { name: 'Basse', pr: 0.75, shadows: 0, view: 220, lod: 0.35 },
+  medium: { name: 'Moyenne', pr: 1, shadows: 1024, view: 300, lod: 0.7 },
+  high: { name: 'Haute', pr: 1.25, shadows: 2048, view: 400, lod: 1 },
+  ultra: { name: 'Ultra', pr: 2, shadows: 4096, view: 470, lod: 1.5 },
 };
 
 export const DEFAULT_SETTINGS = {

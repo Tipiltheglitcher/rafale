@@ -1,6 +1,7 @@
 // Effets visuels : traçantes, éclairs de bouche, étincelles, impacts, explosions, fumée.
 import * as THREE from 'three';
 import { glowTexture } from '../engine/geo.js';
+import { lootMesh, lootModels } from '../models/loot.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
 
@@ -50,9 +51,6 @@ export class FX {
     this.li = 0; this.lightsOn = false; this.lightIdle = 0;
     // projectiles visibles
     this.projs = new Map();
-    this.rocketGeo = new THREE.CylinderGeometry(0.05, 0.07, 0.6, 8); this.rocketGeo.rotateX(Math.PI / 2);
-    this.grenGeo = new THREE.SphereGeometry(0.09, 10, 8);
-    this.projMat = new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.6, roughness: 0.4 });
   }
 
   tracer(from, to, color, width = 0.025, life = 0.07) {
@@ -130,7 +128,7 @@ export class FX {
   }
 
   addProj(id, kind, pos, vel) {
-    const m = new THREE.Mesh(kind === 'grenade' ? this.grenGeo : this.rocketGeo, this.projMat);
+    const m = lootMesh(kind === 'grenade' ? lootModels().grenade : lootModels().rocket);
     m.position.copy(pos); m.castShadow = true;
     this.scene.add(m);
     this.projs.set(id, { m, v: vel.clone(), g: kind === 'grenade', t: 0 });

@@ -81,13 +81,13 @@ npm install      # facultatif : seulement pour mettre à jour three.js / PeerJS 
 npm start        # serveur local sur http://localhost:5173
 ```
 
-Aucune compilation : le jeu est en JavaScript moderne (modules ES) avec [three.js](https://threejs.org) pour la 3D. Tout le reste est généré par le code : modèles des personnages et des armes, textures, sons (Web Audio) et cartes. `dev.html` est une visionneuse de développement (`dev.html?map=port`, `?show=chars`, `?show=weapons`).
+Aucune compilation : le jeu est en JavaScript moderne (modules ES) avec [three.js](https://threejs.org) pour la 3D. Tout le reste est généré par le code : modèles des personnages et des armes, textures, sons (Web Audio) et cartes. `dev.html` est une visionneuse de développement (`dev.html?map=port`, `?show=chars`, `?show=weapons`). `dev.html?studio=weapons` (ou `weapon&id=mistral`, `chars`, `heads`, `backs`, `props`, `loot`) montre les modèles sur fond neutre avec leur nombre de triangles ; `&far=1` affiche les versions allégées utilisées à distance.
 
 ```
 js/
   core/      utilitaires, bruit, aléatoire déterministe
   world/     cartes, génération, physique, lancer de rayon, navigation des bots, rendu du monde
-  models/    personnages articulés et armes modélisés par code
+  models/    personnages, armes, végétation, véhicules, objets et finitions des bâtiments, modélisés par code
   data/      armes, objets de la boutique, profil et paramètres
   game/      simulation de l'hôte, bots, protocole réseau, client de jeu, effets
   net/       connexion pair-à-pair (salon par code)

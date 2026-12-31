@@ -1,7 +1,8 @@
 // Décor 3D des menus : le personnage du joueur sur un plateau, éclairé comme dans un studio.
 import * as THREE from 'three';
 import { Character } from '../models/character.js';
-import { Geo } from '../engine/geo.js';
+import { Geo, studioEnv, surfMaterial } from '../engine/geo.js';
+import { stampBox } from '../models/deco.js';
 import { lerp } from '../core/util.js';
 
 export class MenuScene {
@@ -28,11 +29,12 @@ export class MenuScene {
     ring.rotation.x = Math.PI / 2; ring.position.y = 0.12; s.add(ring);
     // décor : caisses, conteneur, barils
     const d = new Geo();
-    d.box(6.1, 2.6, 2.44, -3.4, 1.3, -5.2, 0x8a3a2a, [0, 0.3, 0]); d.box(6.1, 2.6, 2.44, -3.0, 3.9, -5.4, 0x2a4a6a, [0, 0.25, 0]);
-    d.box(1.1, 1.1, 1.1, 2.8, 0.55, -2.6, 0x7a5c36, [0, 0.4, 0]); d.box(0.8, 0.8, 0.8, 2.85, 1.5, -2.6, 0x8a6a40, [0, 0.1, 0]); d.box(1.2, 1.2, 1.2, 3.9, 0.6, -3.3, 0x6a5030, [0, -0.3, 0]);
-    d.cyl(0.36, 0.36, 1, -2.6, 0.5, -1.6, 0xa83a2a, null, 14); d.cyl(0.36, 0.36, 1, -2.0, 0.5, -2.2, 0x2a5a9a, null, 14);
-    d.box(3.2, 1.05, 0.55, 4.4, 0.52, -0.6, 0x8a8a86, [0, -0.7, 0]);
-    const deco = new THREE.Mesh(d.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.15 }));
+    d.surf = [0.7, 0.1, 0];
+    stampBox(d, 'cont', 6.1, 2.6, 2.44, 0x8a3a2a, -3.4, 0, -5.2, 0.3); stampBox(d, 'cont', 6.1, 2.6, 2.44, 0x2a4a6a, -3.0, 2.6, -5.4, 0.25);
+    stampBox(d, 'crate', 1.1, 1.1, 1.1, 0x7a5c36, 2.8, 0, -2.6, 0.4); stampBox(d, 'crate', 0.8, 0.8, 0.8, 0x8a6a40, 2.85, 1.1, -2.6, 0.1); stampBox(d, 'crate', 1.2, 1.2, 1.2, 0x6a5030, 3.9, 0, -3.3, -0.3);
+    stampBox(d, 'barrel', 0.7, 1, 0.7, 0xa83a2a, -2.6, 0, -1.6, 0.6, false); stampBox(d, 'barrel', 0.7, 1, 0.7, 0x2a5a9a, -2.0, 0, -2.2, 2, false);
+    stampBox(d, 'jersey', 3.2, 1.05, 0.55, 0x8a8a86, 4.4, 0, -0.6, -0.7, false);
+    const deco = new THREE.Mesh(d.build(), surfMaterial());
     deco.castShadow = true; deco.receiveShadow = true; s.add(deco);
     // poussière en suspension
     const n = 260, pos = new Float32Array(n * 3);
@@ -69,6 +71,7 @@ export class MenuScene {
   }
 
   render(renderer, dt) {
+    if (!this.scene.environment) { this.scene.environment = studioEnv(renderer); this.scene.environmentIntensity = 0.3; }
     this.t += dt;
     const k = 1 - Math.exp(-5 * dt);
     this.pan = lerp(this.pan, this.panT, k); this.zoom = lerp(this.zoom, this.zoomT, k); this.camY = lerp(this.camY, this.camYT, k); this.look = lerp(this.look, this.lookT, k);
@@ -95,6 +98,7 @@ export class Thumbs {
     this.r = new THREE.WebGLRenderer({ canvas: this.cv, antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.r.toneMapping = THREE.ACESFilmicToneMapping; this.r.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
+    this.scene.environment = studioEnv(this.r); this.scene.environmentIntensity = 0.45;
     this.scene.add(new THREE.HemisphereLight(0xc8d4ff, 0x40342a, 1.6));
     const l = new THREE.DirectionalLight(0xffffff, 2.6); l.position.set(2, 3, -4); this.scene.add(l);
     const l3 = new THREE.DirectionalLight(0xffffff, 1.6); l3.position.set(-1, 2, 4); this.scene.add(l3);
