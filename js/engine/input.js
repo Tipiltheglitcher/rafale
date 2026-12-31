@@ -36,9 +36,13 @@ export class Input {
 
   lock() {
     if (this.locked) return;
+    if (!this.canvas.requestPointerLock) { document.dispatchEvent(new Event('pointerlockerror')); return; }
     try {
       const p = this.canvas.requestPointerLock({ unadjustedMovement: true });
-      if (p && p.catch) p.catch(() => this.canvas.requestPointerLock());
+      if (p && p.catch) p.catch((err) => {
+        // seul le mode « sans accélération » est refusé par certains systèmes : on réessaie sans
+        if (err && err.name === 'NotSupportedError') { const r = this.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); }
+      });
     } catch { this.canvas.requestPointerLock(); }
   }
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); }

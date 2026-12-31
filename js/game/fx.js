@@ -41,8 +41,29 @@ export class FX {
     const dg = new THREE.CircleGeometry(0.06, 8);
     // toutes les traces sont dessinées en un seul appel
     this.decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x18140f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), 80);
+    // opacité propre à chaque trace (elles s'effacent une par une)
+    this.decalLife = new Float32Array(80);
+    this.decalFade = new THREE.InstancedBufferAttribute(new Float32Array(80).fill(1), 1); dg.setAttribute('fade', this.decalFade);
+    this.decals.material.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'attribute float fade; varying float vFade;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = fade;');
+      sh.fragmentShader = 'varying float vFade;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vFade;');
+    };
     this.decals.count = 0; this.decals.frustumCulled = false; pool.add(this.decals);
     this.di = 0;
+    // onde de choc et trace noircie des explosions
+    this.ringGeo = new THREE.RingGeometry(0.86, 1, 40);
+    this.rings = [];
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      m.visible = false; m.userData = { life: 0 }; pool.add(m); this.rings.push(m);
+    }
+    this.ri = 0;
+    this.scorch = [];
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.smokeTex, color: 0x0c0a08, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+      m.rotation.x = -Math.PI / 2; m.visible = false; m.userData = { life: 0 }; pool.add(m); this.scorch.push(m);
+    }
+    this.ki = 0;
     // lumières dynamiques (bouche du canon, explosions)
     this.lights = [];
     // Elles sont masquées hors des combats : même éteinte, une lumière visible est calculée pour chaque pixel
@@ -105,22 +126,39 @@ export class FX {
     this.light(pos, 0xffb060, big ? 6 : 3.5, 0.06);
   }
 
-  impact(pos, n, kind) {
+  /** Bouffée de poussière au sol (atterrissage). */
+  dust(pos, color, k = 1) {
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * 6.283 + Math.random();
+      this._smoke(_v.copy(pos).add(_w.set(Math.cos(a) * 0.35, 0, Math.sin(a) * 0.35)), 0.35 * k, 0.55, color, 0.25);
+      const u = this.smoke[(this.si - 1) % this.smoke.length].userData; u.vx = Math.cos(a) * 1.4 * k; u.vz = Math.sin(a) * 1.4 * k;
+    }
+  }
+
+  impact(pos, n, kind, dust = 0x9a9488) {
     const col = kind === 'flesh' ? 0xc0201a : kind === 'shield' ? 0x4fd9ff : 0xffd090;
     for (let i = 0; i < (kind === 'flesh' ? 5 : 4); i++) {
       _w.set((Math.random() - 0.5) * 2 + n.x * 2, Math.random() * 2 + n.y * 2, (Math.random() - 0.5) * 2 + n.z * 2);
       this._part(pos, _w, col, kind === 'flesh' ? 0.16 : 0.08, 0.25, 0, 9);
     }
     if (kind === 'world') {
-      this._smoke(_v.copy(pos).addScaledVector(n, 0.1), 0.35, 0.6, 0x9a9488, 0.3);
-      const d = this.decals, max = d.instanceMatrix.count;
-      d.setMatrixAt(this.di++ % max, _m.compose(_v.copy(pos).addScaledVector(n, 0.01), _q.setFromUnitVectors(_z, n), _one));
+      this._smoke(_v.copy(pos).addScaledVector(n, 0.1), 0.35, 0.6, dust, 0.3);
+      const d = this.decals, max = d.instanceMatrix.count, i = this.di++ % max;
+      this.decalLife[i] = 25; this.decalFade.array[i] = 1; this.decalFade.needsUpdate = true;
+      d.setMatrixAt(i, _m.compose(_v.copy(pos).addScaledVector(n, 0.01), _q.setFromUnitVectors(_z, n), _one));
       d.count = Math.min(this.di, max); d.instanceMatrix.needsUpdate = true;
     }
   }
 
-  explosion(pos, r) {
+  explosion(pos, r, floor) {
     this.light(pos, 0xff8a30, 30, 0.35, r * 4);
+    const g = this.rings[this.ri++ % this.rings.length];
+    g.position.copy(pos); g.userData.life = g.userData.max = 0.4; g.userData.r = r * 1.15; g.scale.setScalar(0.1); g.visible = true;
+    if (floor !== undefined && pos.y - floor < 1.6) {
+      g.position.y = floor + 0.15; g.rotation.set(-Math.PI / 2, 0, 0); g.userData.face = false;
+      const s = this.scorch[this.ki++ % this.scorch.length];
+      s.position.set(pos.x, floor + 0.02, pos.z); s.rotation.z = Math.random() * 6.28; s.scale.setScalar(r * 1.1); s.userData.life = 30; s.material.opacity = 0.9; s.visible = true;
+    } else g.userData.face = true; // explosion en l'air : l'onde fait face à la caméra
     for (let i = 0; i < 18; i++) {
       _w.set((Math.random() - 0.5), Math.random() * 0.8, (Math.random() - 0.5)).normalize().multiplyScalar(4 + Math.random() * 10);
       this._part(pos, _w, i % 3 ? 0xff9a3a : 0xffe0a0, 0.5 + Math.random() * 0.8, 0.35 + Math.random() * 0.3, 1.5, 6);
@@ -138,7 +176,22 @@ export class FX {
 
   removeProj(id) { const p = this.projs.get(id); if (p) { this.scene.remove(p.m); this.projs.delete(id); } }
 
-  update(dt, world) {
+  update(dt, world, cam) {
+    // les traces s'effacent en douceur au lieu de disparaître d'un coup
+    let shown = false;
+    for (let i = 0; i < this.decals.count; i++) if (this.decalLife[i] > 0) {
+      const l = (this.decalLife[i] -= dt);
+      if (l > 0) shown = true;
+      if (l < 4) { this.decalFade.array[i] = Math.max(0, l / 4); this.decalFade.needsUpdate = true; }
+    }
+    this.decals.visible = shown;
+    for (const s of this.scorch) if (s.visible && (s.userData.life -= dt) < 5) { if (s.userData.life <= 0) s.visible = false; else s.material.opacity = 0.9 * s.userData.life / 5; }
+    for (const g of this.rings) if (g.visible) {
+      const u = g.userData; u.life -= dt;
+      if (u.life <= 0) { g.visible = false; continue; }
+      const k = u.life / u.max; g.scale.setScalar(u.r * (1 - k * k)); g.material.opacity = 0.35 * k;
+      if (u.face && cam) g.quaternion.copy(cam.quaternion);
+    }
     for (const m of this.tracers) if (m.visible) { m.userData.life -= dt; if (m.userData.life <= 0) m.visible = false; else m.material.opacity = m.userData.life / m.userData.max; }
     for (const s of this.parts) if (s.visible) {
       const u = s.userData; u.life -= dt;
@@ -171,7 +224,8 @@ export class FX {
     this.projs.clear();
     // libère la mémoire de la carte graphique (sinon elle s'accumule à chaque partie)
     this.scene.remove(this.pool);
-    for (const o of [...this.tracers, ...this.parts, ...this.smoke, this.decals]) o.material.dispose();
-    for (const o of [this.tracerGeo, this.rocketGeo, this.grenGeo, this.decals.geometry, this.projMat, this.smokeTex, this.decals]) o.dispose();
+    for (const o of [...this.tracers, ...this.parts, ...this.smoke, ...this.rings, ...this.scorch, this.decals]) o.material.dispose();
+    for (const o of this.scorch) o.geometry.dispose();
+    for (const o of [this.tracerGeo, this.ringGeo, this.rocketGeo, this.grenGeo, this.decals.geometry, this.projMat, this.smokeTex, this.decals]) o.dispose();
   }
 }

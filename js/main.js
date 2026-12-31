@@ -21,6 +21,20 @@ const MODES = [
   { id: 'br4', mode: 'br', ts: 4, name: 'Battle royale', sub: 'Escouade', desc: 'Par équipes de quatre.' },
   { id: 'ffa', mode: 'ffa', ts: 1, name: 'JcJ', sub: 'Chacun pour soi', desc: 'Réapparitions, 25 éliminations ou 8 minutes.' },
 ];
+const TIPS = [
+  'Viser réduit la dispersion et le recul. S’accroupir aide encore un peu plus.',
+  'Un tir à la tête fait bien plus de dégâts, surtout avec un fusil de précision.',
+  'Les armes épiques et légendaires se repèrent de loin à leur faisceau de couleur.',
+  'Le bouclier encaisse les balles, mais pas les dégâts de la zone.',
+  'La flèche sous la minicarte montre la direction de la prochaine zone sûre.',
+  'Au fusil à pompe, chaque plomb compte : approchez-vous avant de tirer.',
+  'Tirer interrompt les soins : mettez-vous à couvert d’abord.',
+  'Les munitions, les soins et les armes sont ramassés en marchant dessus tant qu’il reste de la place.',
+  'On se déplace plus vite avec une arme légère en main.',
+  'Vos propres explosions vous blessent : gardez vos distances avec le Volcan et le Mortier.',
+];
+// adresse complète : une url() relative dans une variable CSS serait cherchée à partir du dossier css/
+const mapImg = (id) => new URL(`img/maps/${id}.jpg`, document.baseURI).href;
 const MAP_ART = { port: 'linear-gradient(135deg,#2f6f9f,#b5432e 60%,#d9a520)', dunes: 'linear-gradient(135deg,#f0c27a,#c98a4a 60%,#7a4a2a)', givre: 'linear-gradient(135deg,#e8f0f8,#8ab0d8 55%,#2a4a6a)', canopee: 'linear-gradient(135deg,#9ad86a,#2f6a2c 55%,#1a3a1a)', neon: 'linear-gradient(135deg,#ff2a6d,#3a1a6a 50%,#05d9e8)' };
 
 class App {
@@ -44,6 +58,10 @@ class App {
     addEventListener('pointerdown', () => this.sound.init(), { once: false });
     addEventListener('keydown', () => this.sound.init());
     this.input.onUnlock = () => this.onUnlock();
+    // fermer l'onglet par erreur couperait la partie (et le salon de tout le monde chez l'hôte)
+    addEventListener('beforeunload', (e) => { const s = this.session; if (s && (this.game || (s.kind === 'host' && s.lobby && s.lobby.pl.length > 1))) e.preventDefault(); });
+    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.toast('La carte graphique a été réinitialisée : rechargez la page si l’image reste figée.', true); });
+    if (matchMedia('(hover: none) and (pointer: coarse)').matches) this.toast('RAFALE se joue au clavier et à la souris : ouvrez cette page sur un ordinateur.', true);
     this.bindUi();
     this.updateTop();
     this.show('home');
@@ -62,6 +80,9 @@ class App {
     loop();
   }
 
+  /** Une partie solo s'arrête vraiment quand le menu pause est ouvert (en ligne, elle continue pour les autres). */
+  get paused() { const s = this.session; return !!(s && s.kind === 'offline' && this.game && !this.game.over && $('#pause').classList.contains('on')); }
+
   /** Canal vers l'hôte de la session en cours (ou un canal muet). */
   get net() { return this.session ? this.session.net : { send() {}, sendBin() {} }; }
 
@@ -69,7 +90,7 @@ class App {
   applySettings() {
     const s = this.profile.settings, q = QUALITY[s.quality] || QUALITY.high;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
-    this.sound.setVolume(s.volume);
+    this.sound.setVolume(s.volume); this.sound.setMix(s.volSfx, s.volAmb, s.volUi);
     if (this.game) { this.game.hud.el.xh.style.setProperty('--xc', s.xhColor); this.game.hud.el.xh.dataset.style = s.xhStyle; this.game.setViewDistance(q.view); this.game.q = q; }
     this.resize();
   }
@@ -89,22 +110,28 @@ class App {
 
   // ---------------------------------------------------------------- navigation
   show(name) {
+    // un salon ouvert reste accessible depuis « Multijoueur » pendant qu'on visite la boutique ou les paramètres
+    const online = !!(this.session && this.session.kind !== 'offline');
+    if (name === 'multi' && online) name = 'lobby';
+    $('#topbar [data-go=multi]').classList.toggle('live', online);
+    this.input.onKey = null;
     this.screen = name;
     $$('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
     $('#topbar').classList.toggle('hide', name === 'game');
     $('#ui').classList.toggle('ingame', name === 'game');
-    $$('#topbar nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
+    $$('#topbar nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === (name === 'lobby' ? 'multi' : name)));
     if (name === 'shop') openShop(this, $('#shopbox'));
     else if (name !== 'game') { this.menu.setCos(this.profile.cos); this.menu.frame(name === 'home' ? -1 : name === 'settings' ? 0 : 1, false); }
     if (name === 'settings') openSettings(this, $('#setbox'), false);
     if (name === 'play') this.renderPlay();
     if (name === 'home') this.renderHome();
+    if (name === 'lobby') this.renderLobby();
   }
 
   bindUi() {
     document.addEventListener('click', (e) => {
       const b = e.target.closest('[data-go]');
-      if (b) { this.sound.click(); if (b.dataset.go === 'home' && this.session) this.leave(); this.show(b.dataset.go); }
+      if (b) { this.sound.click(); this.show(b.dataset.go); }
     });
     $('#btn-create').onclick = () => this.createLobby();
     $('#btn-join').onclick = () => this.join($('#joincode').value);
@@ -118,7 +145,6 @@ class App {
     const lc = $('#lobby-chat input');
     lc.addEventListener('keydown', (e) => { if (e.key === 'Enter' && lc.value.trim() && this.session) { this.session.net.send(['chat', lc.value]); lc.value = ''; } });
     // discussion en jeu
-    this.input.onKey = null;
     addEventListener('keydown', (e) => {
       if (!this.game || this.chatOpen || !this.input.locked) return;
       if (e.code === this.profile.settings.keys.chat && this.session.kind !== 'offline') { e.preventDefault(); this.openChat(); }
@@ -133,8 +159,13 @@ class App {
     $('#pause-settings').onclick = () => { $('#pause').classList.add('set'); openSettings(this, $('#pause-set'), true); };
     $('#pause-setback').onclick = () => $('#pause').classList.remove('set');
     $('#c').addEventListener('click', () => { if (this.game && !this.input.locked && !this.game.over && !this.chatOpen) { this.sound.init(); this.input.lock(); } });
-    document.addEventListener('pointerlockchange', () => { if (this.input.locked) { $('#pause').classList.remove('on', 'set'); } });
-    document.addEventListener('pointerlockerror', () => this.toast('Le navigateur a refusé de capturer la souris : cliquez à nouveau dans la fenêtre.', true));
+    document.addEventListener('pointerlockchange', () => { if (this.input.locked) { $('#pause').classList.remove('on', 'set'); if (this.game) this.game.hud.root.classList.remove('paused'); } });
+    document.addEventListener('pointerlockerror', () => {
+      if (this.game && !this.game.over) this.showPause(false);
+      if (performance.now() - (this.lockErrT || -1e9) < 3000) return;
+      this.lockErrT = performance.now();
+      this.toast(this.input.canvas.requestPointerLock ? 'Le navigateur a refusé de capturer la souris : attendez une seconde puis cliquez sur « Reprendre ».' : 'Cet appareil ne permet pas de capturer la souris : jouez sur un ordinateur.', true);
+    });
   }
 
   renderHome() {
@@ -148,8 +179,8 @@ class App {
     const cur = MODES.find((m) => m.mode === L.mode && m.ts === L.ts) || MODES[0];
     $('#play-modes').innerHTML = MODES.map((m) => `<button class="mode${m === cur ? ' on' : ''}" data-m="${m.id}"><small>${m.name}</small><b>${m.sub}</b><span>${m.desc}</span></button>`).join('');
     const mapSel = L.map || 'rot';
-    $('#play-maps').innerHTML = `<button class="map${mapSel === 'rot' ? ' on' : ''}" data-map="rot" style="--art:linear-gradient(135deg,#2f6f9f,#d9a520,#2f6a2c,#ff2a6d)"><b>Rotation</b><span>Les 5 cartes à la suite</span></button>`
-      + MAPS.map((m) => `<button class="map${mapSel === m.id ? ' on' : ''}" data-map="${m.id}" style="--art:${MAP_ART[m.id]}"><b>${m.name}</b><span>${m.tag}</span></button>`).join('');
+    $('#play-maps').innerHTML = `<button class="map${mapSel === 'rot' ? ' on' : ''}" data-map="rot" style="--art:linear-gradient(135deg,#2f6f9f,#d9a520,#2f6a2c,#ff2a6d)"><div class="mix">${MAPS.map((m) => `<i style="background-image:url(${mapImg(m.id)})"></i>`).join('')}</div><b>Rotation</b><span>Les 5 cartes à la suite</span></button>`
+      + MAPS.map((m) => `<button class="map${mapSel === m.id ? ' on' : ''}" data-map="${m.id}" style="--art:url(${mapImg(m.id)}) center / cover, ${MAP_ART[m.id]}"><b>${m.name}</b><span>${m.tag}</span></button>`).join('');
     $('#play-bots').value = L.bots; $('#play-botsv').textContent = L.bots;
     $('#play-diff').innerHTML = DIFF.map((d, i) => `<button class="${L.diff === i ? 'on' : ''}" data-d="${i}">${d.name}</button>`).join('');
     const sync = () => this.profile.save();
@@ -165,7 +196,7 @@ class App {
     const h = { onMsg: (m) => this.onMsg(m), onBin: (d) => this.onBin(d) };
     const link = localLink(server, h);
     server.onMsg(link.id, ['hello', this.profile.name, this.profile.cos, VERSION]);
-    const stop = hostClock((dt) => { try { server.tick(dt); } catch (err) { console.error(err); } });
+    const stop = hostClock((dt) => { if (this.paused) return; try { server.tick(dt); } catch (err) { console.error(err); } });
     this.session = { kind, server, net: link, myId: link.id, stop, lobby: server.lobbyState(), close: () => { stop(); } };
     return server;
   }
@@ -173,7 +204,7 @@ class App {
   startOffline() {
     this.sound.init();
     const L = this.profile.last;
-    if (this.session) this.leave(true);
+    if (this.session) this.leave();
     const server = this.newServer('offline');
     server.setCfg({ mode: L.mode, teamSize: L.ts, bots: L.bots, diff: L.diff, fill: true, rot: !L.map || L.map === 'rot' ? MAPS.map((m) => m.id) : [L.map], rotIdx: 0 });
     server.start();
@@ -246,7 +277,7 @@ class App {
     box.innerHTML = `
       <h3>Mode de jeu</h3><div class="seg" id="lc-mode">${MODES.map((m) => `<button data-m="${m.id}"><small>${m.name}</small>${m.sub}</button>`).join('')}</div>
       <div class="two">
-        <label>Bots <output id="lc-botsv"></output><input type="range" id="lc-bots" min="0" max="23"></label>
+        <label><span>Bots <output id="lc-botsv"></output></span><input type="range" id="lc-bots" min="0" max="23"></label>
         <label>Difficulté des bots<div class="seg small" id="lc-diff">${DIFF.map((d, i) => `<button data-d="${i}">${d.name}</button>`).join('')}</div></label>
       </div>
       <label class="chk"><input type="checkbox" id="lc-fill"> Compléter les équipes avec des bots</label>
@@ -301,7 +332,7 @@ class App {
     if (!host) s.rotUI = R;
     $('#lc-rot').innerHTML = R.order.map((id, i) => {
       const m = MAP[id], on = R.on.has(id), next = L.next === id;
-      return `<div class="rm${on ? '' : ' off'}${next ? ' next' : ''}" style="--art:${MAP_ART[id]}">
+      return `<div class="rm${on ? '' : ' off'}${next ? ' next' : ''}" style="--art:url(${mapImg(id)}) center / cover, ${MAP_ART[id]}">
         ${host ? `<input type="checkbox" data-on="${id}" ${on ? 'checked' : ''}>` : ''}<div class="art"></div>
         <div class="t"><b>${m.name}</b><span>${next ? '▶ Prochaine carte' : m.tag}</span></div>
         ${host ? `<button data-next="${id}" title="Jouer celle-ci ensuite" ${on ? '' : 'disabled'}>▶</button><button data-up="${i}" title="Monter" ${i ? '' : 'disabled'}>▲</button><button data-dn="${i}" title="Descendre" ${i < R.order.length - 1 ? '' : 'disabled'}>▼</button>` : ''}
@@ -357,6 +388,8 @@ class App {
     $('#loading').classList.add('on');
     $('#loading b').textContent = MAP[info.map].name;
     $('#loading span').textContent = MAP[info.map].desc;
+    $('#loading').style.setProperty('--art', `url(${mapImg(info.map)})`);
+    $('#loading em').textContent = TIPS[(Math.random() * TIPS.length) | 0];
     setTimeout(() => {
       try {
         this.game = new Game(this, info);
@@ -383,6 +416,8 @@ class App {
     if (!this.game) return;
     const s = this.session, P = $('#pause');
     P.classList.add('on'); P.classList.remove('set');
+    this.game.hud.root.classList.add('paused');
+    $('#pause-note').textContent = s.kind === 'offline' ? 'La partie est arrêtée : prenez votre temps.' : 'La partie continue pendant ce temps.';
     $('#pause h2').textContent = first ? 'Prêt ?' : 'Pause';
     $('#pause-resume').textContent = first ? 'Cliquez pour jouer' : 'Reprendre';
     const k = this.input.label.bind(this.input), K = this.profile.settings.keys;
@@ -442,16 +477,17 @@ class App {
     this.endShown = true;
     this.input.unlock();
     $('#pause').classList.remove('on');
+    if (g) g.hud.root.classList.add('over');
     const br = res.mode === 'br', win = me && me.p === 1;
     const myTeam = me ? me.t : -1;
-    const title = !me ? 'Partie terminée' : win ? (br ? 'VICTOIRE ROYALE' : 'PREMIÈRE PLACE') : br ? `#${me.p} sur ${new Set(res.st.map((x) => x.t)).size}` : `${me.p}e place`;
+    const title = !me ? 'Partie terminée' : win ? (br ? 'VICTOIRE ROYALE' : 'PREMIÈRE PLACE') : br ? `#${me.p} sur ${new Set(res.st.map((x) => x.t)).size}` : `${me.p}ᵉ place`;
     const rows = res.st.slice(0, 24).map((x) => `<tr class="${x.id === myId ? 'me' : ''}${br && x.t === myTeam && x.id !== myId ? ' mate' : ''}"><td>#${x.p}</td><td>${esc(x.n)}${x.b ? ' <small>BOT</small>' : ''}</td><td>${x.k}</td><td>${x.d}</td><td>${x.dmg}</td></tr>`).join('');
     const nextMap = s.server ? MAP[s.server.cfg.rot[(s.server.cfg.rotIdx + 1) % s.server.cfg.rot.length]] : null;
     $('#endscr').innerHTML = `
       <div class="endbox${win ? ' win' : ''}">
         <h1>${title}</h1><p class="sub">${g ? esc(g.world.def.name) : ''} · ${br ? 'Battle royale' : 'Chacun pour soi'} · ${fmtTime(res.dur)}</p>
         <div class="cols">
-          <table><tr><th></th><th>Joueur</th><th>Élim.</th><th>Morts</th><th>Dégâts</th></tr>${rows}</table>
+          <div class="tw"><table><tr><th></th><th>Joueur</th><th>Élim.</th><th>Morts</th><th>Dégâts</th></tr>${rows}</table></div>
           <div class="reward"><h3>Crédits gagnés</h3>${rw.lines.map((l) => `<div><span>${l[0]}</span><b>+${l[1]}</b></div>`).join('')}<div class="tot"><span>Total</span><b>+${rw.total} ¢</b></div>
             <p class="note">Dépensez vos crédits dans la boutique.</p></div>
         </div>
