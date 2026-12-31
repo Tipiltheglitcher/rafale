@@ -479,6 +479,7 @@ class App {
     if (g) g.hud.root.classList.add('over');
     const br = res.mode === 'br', win = me && me.p === 1;
     const myTeam = me ? me.t : -1;
+    this.sound.end(win);
     const title = !me ? 'Partie terminée' : win ? (br ? 'VICTOIRE ROYALE' : 'PREMIÈRE PLACE') : br ? `#${me.p} sur ${new Set(res.st.map((x) => x.t)).size}` : `${me.p}ᵉ place`;
     const rows = res.st.slice(0, 24).map((x) => `<tr class="${x.id === myId ? 'me' : ''}${br && x.t === myTeam && x.id !== myId ? ' mate' : ''}"><td>#${x.p}</td><td>${esc(x.n)}${x.b ? ' <small>BOT</small>' : ''}</td><td>${x.k}</td><td>${x.d}</td><td>${x.dmg}</td></tr>`).join('');
     const nextMap = s.server ? MAP[s.server.cfg.rot[(s.server.cfg.rotIdx + 1) % s.server.cfg.rot.length]] : null;
