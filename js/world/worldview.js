@@ -1,7 +1,9 @@
 // Rendu three.js d'un World : relief, bâtiments fusionnés par matériau, décors instanciés, ciel, eau, lumières.
 import * as THREE from 'three';
 import { clamp, fbm, lerp, mulberry32 } from '../core/util.js';
-import { Geo, glowTexture } from '../engine/geo.js';
+import { Geo, glowTexture, surfMaterial } from '../engine/geo.js';
+import { PROPS, NO_SHADOW, propGeo } from '../models/props.js';
+import { buildDecos } from '../models/deco.js';
 import { depthMaterial } from '../engine/batch.js';
 import { topAt } from './world.js';
 
@@ -172,45 +174,18 @@ class Batch {
   }
 }
 
-// ---------------------------------------------------------------- modèles des décors instanciés
-const PROPS = {
-  pine(g) { g.cyl(0.14, 0.22, 2.4, 0, 1.2, 0, 0x5a4028, null, 7); [[1.9, 2.4], [1.5, 3.6], [1.1, 4.7], [0.7, 5.7]].forEach(([r, y], i) => g.cone(r, 2.2, 0, y, 0, i % 2 ? 0x2c5a36 : 0x24502e, null, 8)); },
-  snowpine(g) { g.cyl(0.14, 0.22, 2.4, 0, 1.2, 0, 0x4a3626, null, 7); [[1.9, 2.4], [1.5, 3.6], [1.1, 4.7], [0.7, 5.7]].forEach(([r, y]) => { g.cone(r, 2.2, 0, y, 0, 0x2a5238, null, 8); g.cone(r * 0.82, 1.7, 0, y + 0.42, 0, 0xf2f6fa, null, 8); }); },
-  oak(g) { g.cyl(0.2, 0.3, 2.8, 0, 1.4, 0, 0x5a4028, null, 7); g.cyl(0.08, 0.14, 1.4, 0.5, 2.9, 0, 0x5a4028, [0, 0, -0.7], 5); [[0, 4.1, 0, 1.9], [1.1, 3.6, 0.3, 1.3], [-1, 3.7, -0.4, 1.4], [0.2, 3.5, -1.1, 1.2], [-0.2, 4.9, 0.4, 1.2]].forEach(([x, y, z, r], i) => g.sph(r, x, y, z, i % 2 ? 0x3f7a34 : 0x35692c, [1, 0.82, 1], 7)); },
-  jungle(g) {
-    g.cyl(0.26, 0.45, 6.6, 0, 3.3, 0, 0x4a3a26, null, 8);
-    for (let i = 0; i < 4; i++) g.cone(0.3, 1.5, Math.cos(i * 1.57) * 0.45, 0.6, Math.sin(i * 1.57) * 0.45, 0x44351f, [Math.sin(i * 1.57) * 0.5, 0, -Math.cos(i * 1.57) * 0.5], 5);
-    [[0, 7.6, 0, 3.1], [2.2, 6.9, 0.6, 2.1], [-2, 7, -0.8, 2.2], [0.5, 6.8, -2.2, 2], [-0.6, 7.1, 2.1, 2.1], [0, 8.8, 0, 1.9]].forEach(([x, y, z, r], i) => g.sph(r, x, y, z, [0x2c6a2c, 0x245a26, 0x347a30][i % 3], [1, 0.6, 1], 7));
-    g.box(0.05, 2.2, 0.05, 1.6, 5.4, 0.8, 0x3a6a2a); g.box(0.05, 1.7, 0.05, -1.4, 5.7, -0.9, 0x3a6a2a);
-  },
-  palm(g) {
-    for (let i = 0; i < 6; i++) g.cyl(0.13 - i * 0.008, 0.16 - i * 0.008, 1.05, i * i * 0.035, 0.5 + i * 1.0, 0, i % 2 ? 0x7a6040 : 0x86683f, [0, 0, -i * 0.07], 6);
-    const tx = 1.25, ty = 6.1;
-    for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.283; g.box(2.6, 0.05, 0.62, tx + Math.cos(a) * 1.2, ty - 0.32, Math.sin(a) * 1.2, i % 2 ? 0x3f8a34 : 0x35782c, [0, -a, -0.42]); }
-    g.sph(0.14, tx + 0.15, ty - 0.2, 0.1, 0x4a3420); g.sph(0.14, tx - 0.12, ty - 0.24, -0.1, 0x4a3420);
-  },
-  dead(g) { g.cyl(0.1, 0.2, 3.4, 0, 1.7, 0, 0x4a4038, null, 6); g.cyl(0.04, 0.08, 1.6, 0.5, 2.8, 0, 0x4a4038, [0, 0, -0.8], 5); g.cyl(0.04, 0.07, 1.3, -0.4, 2.3, 0.2, 0x4a4038, [0.3, 0, 0.9], 5); g.cyl(0.03, 0.06, 1.1, 0.1, 3.6, -0.3, 0x4a4038, [-0.6, 0, 0.2], 5); },
-  bush(g) { g.sph(0.7, 0, 0.45, 0, 0x3a7030, [1, 0.75, 1], 6); g.sph(0.5, 0.55, 0.35, 0.2, 0x447c36, [1, 0.8, 1], 6); g.sph(0.45, -0.4, 0.3, -0.35, 0x32662a, [1, 0.8, 1], 6); },
-  drybush(g) { g.sph(0.5, 0, 0.3, 0, 0xa89058, [1, 0.6, 1], 6); g.sph(0.34, 0.4, 0.24, 0.1, 0x94804c, [1, 0.7, 1], 6); },
-  fern(g) { for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.283; g.box(1.0, 0.03, 0.3, Math.cos(a) * 0.42, 0.34, Math.sin(a) * 0.42, i % 2 ? 0x3f8a3a : 0x327a30, [0, -a, 0.5]); } },
-  cactus(g) { g.cap(0.2, 1.7, 0, 1.05, 0, 0x4a8a4a); g.cap(0.12, 0.5, 0.42, 1.25, 0, 0x4a8a4a, [0, 0, 1.57]); g.cap(0.12, 0.6, 0.68, 1.6, 0, 0x447e44); g.cap(0.11, 0.4, -0.38, 0.95, 0, 0x4a8a4a, [0, 0, 1.57]); g.cap(0.11, 0.45, -0.6, 1.25, 0, 0x447e44); },
-  rock(g) { g.sph(0.8, 0, 0.42, 0, 0x8a8478, [1, 0.72, 0.9], 6); g.sph(0.5, 0.55, 0.26, 0.3, 0x7c766a, [1, 0.7, 1], 6); g.sph(0.4, -0.5, 0.2, -0.3, 0x948e82, [1, 0.7, 1], 6); },
-  snowrock(g) { g.sph(0.8, 0, 0.42, 0, 0x7a8088, [1, 0.72, 0.9], 6); g.sph(0.5, 0.55, 0.26, 0.3, 0x6e747c, [1, 0.7, 1], 6); g.dome(0.7, 0, 0.55, 0, 0xf2f6fa, [1, 0.62, 0.9]); },
-  mossrock(g) { g.sph(0.8, 0, 0.42, 0, 0x7a7c70, [1, 0.72, 0.9], 6); g.sph(0.5, 0.55, 0.26, 0.3, 0x6c6e62, [1, 0.7, 1], 6); g.dome(0.66, -0.05, 0.56, 0.05, 0x4a7a3a, [1, 0.6, 0.9]); },
-  lamp(g) { g.cyl(0.06, 0.09, 5, 0, 2.5, 0, 0x2a2c32, null, 6); g.box(1.2, 0.08, 0.1, 0.55, 4.95, 0, 0x2a2c32); g.box(0.5, 0.1, 0.22, 1.0, 4.88, 0, 0x3a3c44); },
-  dome(g) { g.dome(1, 0, 0, 0, 0xe8ecf0); g.box(0.16, 0.9, 0.02, 0, 0.5, 0.86, 0x2a2c32, [-0.5, 0, 0]); },
-};
-const NO_SHADOW = { fern: 1, drybush: 1, bush: 1 };
-
 // Taille (m) des tuiles qui découpent la carte : chaque tuile est un objet séparé, que three.js peut ignorer
 // quand elle est hors du champ de la caméra ou hors de la zone d'ombres (au lieu de dessiner toute la carte).
 const CHUNK = 80, TERRAIN_TILE = 100;
+// distances (m, jusqu'au bord de la tuile) : décors en version détaillée, finitions des bâtiments affichées
+const PROP_NEAR = 28, TRIM_NEAR = 70;
+const chunkBox = (key) => { const [i, j] = key.split(',').map(Number); return [i * CHUNK, j * CHUNK, (i + 1) * CHUNK, (j + 1) * CHUNK]; };
 const chunkKey = (x, z) => Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
 
 const _col = new THREE.Color(), _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
 export class WorldView {
-  /** q = { shadows:boolean, shadowSize:number } */
+  /** q = { shadows:boolean, shadowSize:number, lod:number } */
   constructor(world, renderer, q = {}) {
     this.world = world;
     const def = world.def, env = def.env;
@@ -221,17 +196,11 @@ export class WorldView {
     // --- bâtiments et volumes
     const batches = {};
     for (const b of world.boxes) {
-      if (b.nr || !b.k) continue;
+      if (b.nr || b.nv || !b.k) continue; // nv : volume remplacé par un modèle détaillé (deco.js)
       const K = KINDS[b.k] || KINDS.concrete, key = b.k + '|' + chunkKey((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2);
       const bt = batches[key] || (batches[key] = new Batch(K.uv));
       _col.setHex(b.c, THREE.SRGBColorSpace);
       if (b.cyl) bt.cyl(b, _col); else if (b.gable) bt.gable(b, _col); else bt.box(b, _col);
-    }
-    // ampoules des lampadaires
-    for (const p of world.props) if (p.t === 'lamp') {
-      const key = 'neon|' + chunkKey(p.x, p.z), bt = batches[key] || (batches[key] = new Batch(1));
-      _col.setHex(env.night ? 0xffe2b0 : 0xd8d8d0, THREE.SRGBColorSpace);
-      bt.box({ x0: p.x + 0.78, x1: p.x + 1.22, z0: p.z - 0.09, z1: p.z + 0.09, y0: p.y + 4.76, y1: p.y + 4.83, under: 1 }, _col);
     }
     const mats = {};
     for (const key in batches) {
@@ -248,6 +217,22 @@ export class WorldView {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = !K.unlit; mesh.receiveShadow = !K.unlit;
       this.group.add(mesh);
+    }
+
+    // --- véhicules, mobilier et finitions des bâtiments (un lot par tuile)
+    const pm = track(surfMaterial());
+    this.lods = []; this.lodK = q.lod ?? 1;
+    {
+      const cells = {};
+      buildDecos(world, (x, z) => cells[chunkKey(x, z)] || (cells[chunkKey(x, z)] = { S: new Geo(), T: new Geo() }));
+      for (const ck in cells) for (const part of ['S', 'T']) {
+        const g = cells[ck][part];
+        if (g.empty) continue;
+        const mesh = new THREE.Mesh(track(g.build()), pm);
+        mesh.castShadow = part === 'S'; mesh.receiveShadow = true;
+        this.group.add(mesh);
+        if (part === 'T') this.lods.push({ mesh, box: chunkBox(ck), trim: true });
+      }
     }
 
     // --- relief
@@ -311,16 +296,14 @@ export class WorldView {
     {
       const by = {};
       for (const p of world.props) (by[p.t] || (by[p.t] = [])).push(p);
-      const pm = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
       const rng = mulberry32(world.seed + 5);
       for (const t in by) {
         if (!PROPS[t]) continue;
-        const g = new Geo(); PROPS[t](g);
-        const geo = track(g.build()), cells = {};
+        const hi = propGeo(t, false), lo = propGeo(t, true), cells = {};
         // un lot d'instances par tuile : un arbre hors champ n'est plus dessiné (ni dans les ombres)
         for (const p of by[t]) { const k = chunkKey(p.x, p.z); (cells[k] || (cells[k] = [])).push(p); }
         for (const ck in cells) {
-          const list = cells[ck], im = new THREE.InstancedMesh(geo, pm, list.length);
+          const list = cells[ck], im = new THREE.InstancedMesh(lo, pm, list.length);
           list.forEach((p, i) => {
             _q.setFromAxisAngle(_up, p.r);
             const sy = p.s * (0.9 + rng() * 0.25);
@@ -331,6 +314,7 @@ export class WorldView {
           im.customDepthMaterial = depthMaterial('decor'); im.castShadow = !NO_SHADOW[t]; im.receiveShadow = true;
           im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
           this.group.add(im);
+          this.lods.push({ mesh: im, box: chunkBox(ck), hi, lo });
         }
       }
     }
@@ -426,6 +410,13 @@ export class WorldView {
     this.sun.target.position.set(tx, 0, tz);
     this.sun.position.set(tx + this.sunDir.x * 130, this.sunDir.y * 130, tz + this.sunDir.z * 130);
     this.sun.target.updateMatrixWorld();
+    // niveau de détail par tuile, réévalué quand la caméra a bougé de 4 m
+    if (tx === this.lodX && tz === this.lodZ) return;
+    this.lodX = tx; this.lodZ = tz;
+    for (const L of this.lods) {
+      const [x0, z0, x1, z1] = L.box, d = Math.hypot(Math.max(x0 - cam.position.x, 0, cam.position.x - x1), Math.max(z0 - cam.position.z, 0, cam.position.z - z1), Math.max(0, cam.position.y - 30));
+      if (L.trim) L.mesh.visible = d < TRIM_NEAR * this.lodK; else L.mesh.geometry = d < PROP_NEAR * this.lodK ? L.hi : L.lo;
+    }
   }
 
   dispose(scene) {

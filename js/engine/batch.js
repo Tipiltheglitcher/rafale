@@ -11,7 +11,7 @@ export function weld(g) {
   const names = Object.keys(g.attributes), n = g.attributes.position.count;
   if (!n) return g;
   const at = names.map((k) => g.attributes[k]);
-  if (at.some((a) => a.isInterleavedBufferAttribute || !(a.array instanceof Float32Array))) return g;
+  if (at.some((a) => a.isInterleavedBufferAttribute || a.array.BYTES_PER_ELEMENT > 4)) return g;
   const size = at.map((a) => a.itemSize), stride = size.reduce((a, b) => a + b, 0);
   const V = new Float32Array(n * stride), bits = new Uint32Array(V.buffer);
   let cap = 16;
@@ -38,7 +38,7 @@ export function weld(g) {
   }
   let off = 0;
   names.forEach((name, a) => {
-    const s = size[a], out = new Float32Array(m * s);
+    const s = size[a], out = new at[a].array.constructor(m * s);
     for (let i = 0; i < m; i++) for (let c = 0; c < s; c++) out[i * s + c] = V[i * stride + off + c];
     g.setAttribute(name, new THREE.BufferAttribute(out, s, at[a].normalized));
     off += s;
@@ -71,39 +71,51 @@ const _m = new THREE.Matrix4(), _n = new THREE.Matrix3(), _v = new THREE.Vector3
 
 /** Regroupe par matériau les pièces rigides (Mesh) d'un squelette de groupes. Le résultat se partage entre personnages identiques. */
 function bakeSkin(meshes, bones) {
-  const by = new Map();
-  meshes.forEach((m) => { const l = by.get(m.material); if (l) l.push(m); else by.set(m.material, [m]); });
-  return [...by].map(([mat, list]) => {
-    const names = Object.keys(list[0].geometry.attributes);
-    let nv = 0, ni = 0;
-    for (const m of list) { const g = m.geometry; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
-    const out = new THREE.BufferGeometry(), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni);
-    const arr = {}, si = new Uint8Array(nv * 4), sw = new Uint8Array(nv * 4);
-    for (const k of names) arr[k] = new Float32Array(nv * list[0].geometry.attributes[k].itemSize);
-    let v0 = 0, i0 = 0;
-    for (const m of list) {
-      const g = m.geometry, n = g.attributes.position.count, b = bones.indexOf(m.parent);
-      m.updateMatrix(); _n.getNormalMatrix(m.matrix);
-      for (const k of names) {
-        const a = g.attributes[k], s = a.itemSize, dst = arr[k];
-        for (let i = 0; i < n; i++) {
-          if (k === 'position' || k === 'normal') {
-            _v.fromBufferAttribute(a, i);
-            if (k === 'position') _v.applyMatrix4(m.matrix); else _v.applyMatrix3(_n).normalize();
-            _v.toArray(dst, (v0 + i) * 3);
-          } else for (let c = 0; c < s; c++) dst[(v0 + i) * s + c] = a.getComponent(i, c);
-        }
-      }
-      for (let i = 0; i < n; i++) { si[(v0 + i) * 4] = b; sw[(v0 + i) * 4] = 255; }
-      if (g.index) for (let i = 0; i < g.index.count; i++) idx[i0++] = g.index.array[i] + v0;
-      else for (let i = 0; i < n; i++) idx[i0++] = v0 + i;
-      v0 += n;
-    }
-    for (const k of names) out.setAttribute(k, new THREE.BufferAttribute(arr[k], list[0].geometry.attributes[k].itemSize));
-    out.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); out.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4, true));
-    out.setIndex(new THREE.BufferAttribute(idx, 1));
-    return { mat, geo: out, cast: list[0].castShadow, receive: list[0].receiveShadow };
+  const by = new Map(), made = [];
+  for (const m of meshes) {
+    m.updateMatrix();
+    const q = { matrix: m.matrix, bone: bones.indexOf(m.parent), lod: m.userData.lod || { hi: m.geometry, lo: m.geometry } }, l = by.get(m.material);
+    if (l) l.list.push(q); else by.set(m.material, { list: [q], cast: m.castShadow, receive: m.receiveShadow });
+  }
+  const parts = [...by].map(([mat, { list, cast, receive }]) => {
+    let lo = null;
+    const make = (k) => { const g = mergeRigid(list.map((q) => ({ ...q, geometry: q.lod[k] }))); made.push(g); return g; };
+    // version allégée (personnages éloignés) construite à la première utilisation
+    return { mat, cast, receive, lod: { hi: make('hi'), get lo() { return lo || (lo = make('lo')); } } };
   });
+  parts.dispose = () => made.forEach((g) => g.dispose());
+  return parts;
+}
+function mergeRigid(list) {
+  const names = Object.keys(list[0].geometry.attributes);
+  let nv = 0, ni = 0;
+  for (const m of list) { const g = m.geometry; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+  const out = new THREE.BufferGeometry(), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni);
+  const arr = {}, si = new Uint8Array(nv * 4), sw = new Uint8Array(nv * 4);
+  for (const k of names) arr[k] = new Float32Array(nv * list[0].geometry.attributes[k].itemSize);
+  let v0 = 0, i0 = 0;
+  for (const m of list) {
+    const g = m.geometry, n = g.attributes.position.count, b = m.bone;
+    _n.getNormalMatrix(m.matrix);
+    for (const k of names) {
+      const a = g.attributes[k], s = a.itemSize, dst = arr[k];
+      for (let i = 0; i < n; i++) {
+        if (k === 'position' || k === 'normal') {
+          _v.fromBufferAttribute(a, i);
+          if (k === 'position') _v.applyMatrix4(m.matrix); else _v.applyMatrix3(_n).normalize();
+          _v.toArray(dst, (v0 + i) * 3);
+        } else for (let c = 0; c < s; c++) dst[(v0 + i) * s + c] = a.getComponent(i, c);
+      }
+    }
+    for (let i = 0; i < n; i++) { si[(v0 + i) * 4] = b; sw[(v0 + i) * 4] = 255; }
+    if (g.index) for (let i = 0; i < g.index.count; i++) idx[i0++] = g.index.array[i] + v0;
+    else for (let i = 0; i < n; i++) idx[i0++] = v0 + i;
+    v0 += n;
+  }
+  for (const k of names) out.setAttribute(k, new THREE.BufferAttribute(arr[k], list[0].geometry.attributes[k].itemSize));
+  out.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); out.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4, true));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
 }
 
 /**
@@ -125,7 +137,8 @@ export class RigidSkin {
     this.skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
     for (const m of meshes) m.parent.remove(m);
     for (const p of parts) {
-      const s = new THREE.SkinnedMesh(p.geo, p.mat);
+      const s = new THREE.SkinnedMesh(p.lod.hi, p.mat);
+      s.userData.lod = p.lod; // voir setFar (geo.js)
       s.castShadow = p.cast; s.receiveShadow = p.receive;
       s.customDepthMaterial = depthMaterial('skin');
       s.bind(this.skeleton, _m.identity());
@@ -150,7 +163,7 @@ export class InstanceBatch {
     _I.copy(obj.matrixWorld).invert();
     obj.traverse((o) => { if (o.isMesh && !Array.isArray(o.material) && !o.material.transparent && !o.children.length) found.push(o); });
     for (const o of found) {
-      parts.push({ pool: this._pool(o.geometry, o.material), m: new THREE.Matrix4().multiplyMatrices(_I, o.matrixWorld) });
+      parts.push({ pool: this._pool(o.userData.lod || { hi: o.geometry, lo: o.geometry }, o.material), m: new THREE.Matrix4().multiplyMatrices(_I, o.matrixWorld) });
       o.parent.remove(o);
     }
     const it = { obj, parts, visible: false, shadow: false };
@@ -159,15 +172,16 @@ export class InstanceBatch {
   }
   remove(it) { this.items.delete(it); }
 
-  _pool(geo, mat) {
-    const key = geo.uuid + mat.uuid;
+  /** Objets proches (ombre portée) : modèle détaillé ; éloignés : modèle allégé. */
+  _pool(lod, mat) {
+    const geo = lod.hi, key = geo.uuid + mat.uuid;
     let p = this.pools.get(key);
     if (p) return p;
     // matériau dédié : partager le même entre objets instanciés et simples forcerait three.js à changer de shader sans arrêt
     let c = this.mats.get(mat);
     if (!c) { c = mat.clone(); c.onBeforeCompile = mat.onBeforeCompile; c.customProgramCacheKey = mat.customProgramCacheKey; this.mats.set(mat, c); }
     if (!geo.boundingSphere) geo.computeBoundingSphere();
-    this.pools.set(key, (p = { geo, mat: c, near: null, far: null }));
+    this.pools.set(key, (p = { geo, lo: lod.lo, mat: c, near: null, far: null }));
     return p;
   }
 
@@ -176,7 +190,7 @@ export class InstanceBatch {
     let im = pool[k];
     if (!im || im.count >= im.instanceMatrix.count) {
       const old = im;
-      im = pool[k] = new THREE.InstancedMesh(pool.geo, pool.mat, old ? old.count * 2 : 8);
+      im = pool[k] = new THREE.InstancedMesh(near ? pool.geo : pool.lo, pool.mat, old ? old.count * 2 : 8);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false; im.castShadow = near; im.count = 0; im.customDepthMaterial = depthMaterial('inst');
       if (old) { im.instanceMatrix.array.set(old.instanceMatrix.array); im.count = old.count; this.parent.remove(old); old.dispose(); }
