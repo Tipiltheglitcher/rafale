@@ -27,6 +27,7 @@ export function openSettings(app, root, inGame) {
   const text = (k, ph, type = 'text') => `<input type="${type}" data-k="${k}" value="${esc(S[k] || NET_DEF[k] || '')}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false">`;
 
   const draw = () => {
+    app.input.onKey = null; // abandonne une réassignation de touche en attente
     root.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
     let h = '';
     if (tab === 'controls') {
@@ -42,6 +43,7 @@ export function openSettings(app, root, inGame) {
     } else if (tab === 'video') {
       h = row('Qualité graphique', `<select data-k="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${S.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select>`, inGame ? 'les ombres changent à la prochaine partie' : 'résolution, ombres et distance d’affichage')
         + row('Champ de vision', range('fov', 60, 110, 1, (v) => v + '°'))
+        + row('Effets météo', check('weather'), inGame ? 'neige, pluie, sable… (à la prochaine partie)' : 'neige, pluie, sable, pollen selon la carte')
         + row('Afficher les images par seconde', check('showFps'));
     } else if (tab === 'audio') {
       h = row('Volume général', range('volume', 0, 1, 0.01, (v) => Math.round(v * 100) + ' %'))
