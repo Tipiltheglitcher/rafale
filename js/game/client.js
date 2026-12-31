@@ -12,6 +12,7 @@ import { QUALITY } from '../data/profile.js';
 import { Geo, glowTexture } from '../engine/geo.js';
 import { F, encodeState, decodeSnap } from './proto.js';
 import { FX } from './fx.js';
+import { Soundscape } from './soundscape.js';
 import { Hud, renderMapImage } from '../ui/hud.js';
 import { clamp, lerp, angDiff, esc } from '../core/util.js';
 
@@ -117,6 +118,7 @@ export class Game {
 
     this.fx.prewarm(app.renderer, this.scene, this.cam);
     this.hud = new Hud(this);
+    this.sfx = new Soundscape(this);
     if (info.mode === 'br') this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Battle royale ${['', 'solo', 'duo', 'trio', 'escouade'][info.ts]} — soyez le dernier debout</small>`, 'big', 5);
     else this.hud.notice(`<b>${esc(this.world.def.name)}</b><small>Chacun pour soi — premier à ${info.score} éliminations</small>`, 'big', 5);
   }
@@ -139,8 +141,8 @@ export class Game {
         if (a && b && a.id === b.id && !me.awaitRl && b.mag > a.mag) b.mag = a.mag;
       }
       if (me.reloadT > 0) { const a = old.w[me.slot], b = inv.w[me.slot]; if (a && b && a.id === b.id) { b.mag = a.mag; inv.ammo = { ...inv.ammo }; } }
-      const got = inv.med > old.med || inv.cell > old.cell || inv.w.some((w, i) => w && (!old.w[i] || old.w[i].id !== w.id)) || Object.keys(inv.ammo).some((k) => inv.ammo[k] > old.ammo[k] && !me.awaitRl);
-      if (got) this.app.sound.pickup();
+      const got = inv.w.some((w, i) => w && (!old.w[i] || old.w[i].id !== w.id)) ? 'gun' : inv.med > old.med || inv.cell > old.cell ? 'item' : Object.keys(inv.ammo).some((k) => inv.ammo[k] > old.ammo[k] && !me.awaitRl) ? 'ammo' : '';
+      if (got) this.app.sound.pickup(got);
     }
     me.awaitRl = false;
     if (performance.now() - me.slotT > 600 || !inv.w[me.slot]) me.slot = inv.slot;
@@ -223,7 +225,7 @@ export class Game {
       case 'proj': {
         const [, pid, oid, widx, x, y, z, vx, vy, vz] = m, W = WLIST[widx];
         this.fx.addProj(pid, W ? W.proj : 'rocket', _v.set(x, y, z), _v2.set(vx, vy, vz));
-        if (oid !== me.id) { snd.shot('launcher', x, y, z, false); const e = this.ents.get(oid); if (e && e.ch) e.ch.fire(); }
+        if (oid !== me.id) { if (W) snd.shot(W.id, x, y, z, false); const e = this.ents.get(oid); if (e && e.ch) e.ch.fire(); }
         break;
       }
       case 'boom': {
@@ -353,14 +355,14 @@ export class Game {
     if (ch.inWater) speed *= 0.65;
     const jump = active && I.hit('jump') && !ch.glide && !crouch;
     this.world.stepChar(ch, wx, wz, l > 0 ? speed : 0, jump, dt);
-    if (ch.landed) { ch.landed = false; this.app.sound.land(); me.kick = Math.max(me.kick, 0.4); }
-    ch.jumped = false;
+    if (ch.landed) { ch.landed = false; this.sfx.land(); me.kick = Math.max(me.kick, 0.4); }
+    if (ch.jumped) { ch.jumped = false; this.sfx.jump(); }
     me.sprint = sprint && l > 0;
     this.sprinting = me.sprint;
     const hs = Math.hypot(ch.vx, ch.vz);
     if (ch.onGround && hs > 1) {
       me.stepAcc += hs * dt; me.bobT += hs * dt * 1.9;
-      if (me.stepAcc > (me.sprint ? 2.5 : 2.0)) { me.stepAcc = 0; this.app.sound.step(0, 0, 0, true, crouch); }
+      if (me.stepAcc > (me.sprint ? 2.5 : 2.0)) { me.stepAcc = 0; this.sfx.step(crouch, me.sprint); }
     }
     me.eye = lerp(me.eye, crouch ? EYE_C : EYE, 1 - Math.exp(-14 * dt));
     me.adsT = clamp(me.adsT + (me.ads ? 1 : -1) * dt * (W ? 7 / Math.max(1, W.zoom * 0.5) : 7), 0, 1);
@@ -390,8 +392,7 @@ export class Game {
     const W = WEAPONS[it.id];
     if (it.mag >= W.mag || this.inv.ammo[W.ammo] <= 0) return;
     me.reloadDur = me.reloadT = W.reload * RARITY[it.r].rl;
-    me.burst = 0; me.rlStep = 0;
-    this.app.sound.reload(0);
+    me.burst = 0;
   }
 
   startHeal(k) {
@@ -434,13 +435,12 @@ export class Game {
     if (me.reloadT > 0) {
       me.reloadT -= dt;
       const p = 1 - me.reloadT / me.reloadDur;
-      if (me.rlStep === 0 && p > 0.45) { me.rlStep = 1; snd.reload(1); }
       this.hud.progress(p, 'Rechargement');
       if (me.reloadT <= 0) {
         const n = Math.min(W.mag - it.mag, inv.ammo[W.ammo]);
         it.mag += n; inv.ammo[W.ammo] -= n;
         me.awaitRl = true; this.app.net.send(['rl', me.slot]);
-        this.hud.progress(null); snd.reload(0);
+        this.hud.progress(null);
       }
     } else if (me.healT <= 0) this.hud.progress(null);
     const trig = active && I.mb[0], edge = active && I.mbEdge[0];
@@ -493,7 +493,7 @@ export class Game {
           if (head) h[1]++; else h[2]++;
           hits.set(best.id, h);
           this.fx.impact(end, _n.set(-_d[0], -_d[1], -_d[2]), best.sh > 0 ? 'shield' : 'flesh');
-        } else if (wh && t < MAX_RANGE - 1) this.fx.impact(end, _n, 'world');
+        } else if (wh && t < MAX_RANGE - 1) { this.fx.impact(end, _n, 'world'); if (i < 2) this.sfx.impact(end); }
         if (i < 5) this.fx.tracer(muzzle, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.022, W.beam ? 0.4 : 0.06);
       }
       this.app.net.send(['s', me.slot, r2(o.x), r2(o.y), r2(o.z), r3(dir.x), r3(dir.y), r3(dir.z), seed, r2(spread), [...hits.values()]]);
@@ -503,7 +503,7 @@ export class Game {
     me.yaw += (Math.random() - 0.5) * rk * 0.003;
     me.kick = Math.min(1.6, me.kick + 0.3 + rk * 0.07);
     this.shake = Math.max(this.shake, Math.min(0.35, rk * 0.04));
-    snd.shot(W.cls, 0, 0, 0, true);
+    snd.shot(W.id, 0, 0, 0, true, it.mag / W.mag);
     this.fx.muzzle(muzzle, W.cls === 'shotgun' || W.cls === 'sniper' || W.cls === 'launcher');
     if (it.mag === 0 && this.inv.ammo[W.ammo] > 0) setTimeout(() => { if (this.me.burst === 0) this.startReload(); }, 250);
   }
@@ -533,9 +533,10 @@ export class Game {
       const t = this.world.raycast(ox, oy, oz, _d[0], _d[1], _d[2], MAX_RANGE, _info);
       const end = _v4.set(ox + _d[0] * t, oy + _d[1] * t, oz + _d[2] * t);
       this.fx.tracer(from, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.02, W.beam ? 0.4 : 0.06);
-      if (_info.hit && t < MAX_RANGE - 1) this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world');
+      if (_info.hit && t < MAX_RANGE - 1) { this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world'); if (i === 0) this.sfx.impact(end); }
     }
-    this.app.sound.shot(W.cls, ox, oy, oz, false);
+    this.sfx.bullet(e, W, ox, oy, oz, dx, dy, dz);
+    this.app.sound.shot(W.id, ox, oy, oz, false);
   }
 
   updateEnts(dt) {
@@ -579,7 +580,7 @@ export class Game {
       if (e.tag) { e.tag.visible = !e.dead; e.tag.position.set(e.rx, e.ry + 2.25, e.rz); }
       if (!e.dead && fl & F.GROUND && sp > 1.2 && !(fl & F.CROUCH)) {
         e.stepAcc += sp * dt;
-        if (e.stepAcc > 2.2) { e.stepAcc = 0; if (dist < 35) this.app.sound.step(e.rx, e.ry, e.rz, false, false); }
+        if (e.stepAcc > 2.2) { e.stepAcc = 0; if (dist < 35) this.sfx.otherStep(e, !!(fl & F.SPRINT)); }
       }
     }
   }
@@ -644,7 +645,7 @@ export class Game {
     cam.aspect = innerWidth / innerHeight;
     cam.updateProjectionMatrix();
     const L = this.app.sound.listener;
-    L.x = cam.position.x; L.y = cam.position.y; L.z = cam.position.z; L.yaw = me.alive ? me.yaw : this.specYaw + Math.PI;
+    L.x = cam.position.x; L.y = cam.position.y; L.z = cam.position.z; L.yaw = me.alive ? me.yaw : this.specYaw;
   }
 
   buildVM(wid) {
@@ -705,6 +706,7 @@ export class Game {
     this.updateEnts(dt);
     this.updateLoot(dt);
     this.updateZone(dt);
+    this.sfx.update(dt);
     this.updateVM(dt);
     this.fx.update(dt, this.world);
     this.view.update(this.cam);
@@ -716,6 +718,7 @@ export class Game {
 
   dispose() {
     this.hud.dispose();
+    this.sfx.dispose();
     this.fx.dispose();
     this.view.dispose(this.scene);
     this.zoneMesh.geometry.dispose(); this.zoneMat.dispose();

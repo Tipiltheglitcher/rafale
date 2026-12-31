@@ -20,7 +20,7 @@ export const QUALITY = {
 };
 
 export const DEFAULT_SETTINGS = {
-  sens: 1, adsSens: 0.8, fov: 80, invertY: false, quality: 'high', volume: 0.8, showFps: false,
+  sens: 1, adsSens: 0.8, fov: 80, invertY: false, quality: 'high', volume: 0.8, volSfx: 1, volAmb: 0.7, volUi: 0.8, showFps: false,
   xhColor: '#ffffff', xhStyle: 'cross', toggleAds: false, toggleCrouch: false,
   turnUrl: '', turnUser: '', turnPass: '', peerHost: '',
   keys: Object.fromEntries(ACTIONS.map((a) => [a[0], a[2]])),
