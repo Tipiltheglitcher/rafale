@@ -68,7 +68,7 @@ class App {
   applySettings() {
     const s = this.profile.settings, q = QUALITY[s.quality] || QUALITY.high;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
-    this.sound.setVolume(s.volume);
+    this.sound.setVolume(s.volume); this.sound.setMix(s.volSfx, s.volAmb, s.volUi);
     if (this.game) { this.game.hud.el.xh.style.setProperty('--xc', s.xhColor); this.game.hud.el.xh.dataset.style = s.xhStyle; this.game.setViewDistance(q.view); this.game.q = q; }
     this.resize();
   }
@@ -443,6 +443,7 @@ class App {
     $('#pause').classList.remove('on');
     const br = res.mode === 'br', win = me && me.p === 1;
     const myTeam = me ? me.t : -1;
+    this.sound.end(win);
     const title = !me ? 'Partie terminée' : win ? (br ? 'VICTOIRE ROYALE' : 'PREMIÈRE PLACE') : br ? `#${me.p} sur ${new Set(res.st.map((x) => x.t)).size}` : `${me.p}e place`;
     const rows = res.st.slice(0, 24).map((x) => `<tr class="${x.id === myId ? 'me' : ''}${br && x.t === myTeam && x.id !== myId ? ' mate' : ''}"><td>#${x.p}</td><td>${esc(x.n)}${x.b ? ' <small>BOT</small>' : ''}</td><td>${x.k}</td><td>${x.d}</td><td>${x.dmg}</td></tr>`).join('');
     const nextMap = s.server ? MAP[s.server.cfg.rot[(s.server.cfg.rotIdx + 1) % s.server.cfg.rot.length]] : null;
