@@ -10,6 +10,7 @@
 <canvas id="c"></canvas><div id="i"></div>
 <script type="module">
 // Outil de dev : dev.html?map=port&cam=x,y,z,tx,ty,tz  |  dev.html?show=chars  |  dev.html?show=weapons
+// Studio neutre, sans carte : dev.html?studio=weapons | weapon&id=mistral&skin=or | chars&from=0 | heads | backs | props | loot | far=1 (version allégée)
 import * as THREE from 'three';
 import { MAP, MAPS } from './js/world/maps.js';
 import { getWorld } from './js/world/world.js';
@@ -20,6 +21,7 @@ import { WLIST } from './js/data/weapons.js';
 import { OUTFITS, HEADS, BACKS, WSKINS } from './js/data/cosmetics.js';
 
 const q = new URLSearchParams(location.search);
+if (q.get('studio')) { const { studio } = await import('./js/dev-studio.js'); await studio(q, document.getElementById('c'), document.getElementById('i')); await new Promise(() => {}); }
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
 renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;

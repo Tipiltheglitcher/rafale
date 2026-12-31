@@ -6,10 +6,11 @@ import { getWorld, PH, PHC } from '../world/world.js';
 import { WorldView } from '../world/worldview.js';
 import { Character, nameSprite, armGeometry, bodyMaterial } from '../models/character.js';
 import { weaponMesh } from '../models/weapons.js';
+import { lootMesh, lootModels } from '../models/loot.js';
 import { WEAPONS, WLIST, RARITY, AMMO, pelletDir, rayPlayer, MAX_RANGE } from '../data/weapons.js';
 import { getItem, sanitizeCos } from '../data/cosmetics.js';
 import { QUALITY } from '../data/profile.js';
-import { Geo, glowTexture } from '../engine/geo.js';
+import { glowTexture, setFar } from '../engine/geo.js';
 import { F, encodeState, decodeSnap } from './proto.js';
 import { FX } from './fx.js';
 import { Weather } from './weather.js';
@@ -21,32 +22,20 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vecto
 const _d = [0, 0, 0], _info = {}, DOWN = new THREE.Vector3(0, -1, 0);
 // distances (m) au-delà desquelles le butin et les personnages ne projettent plus d'ombre
 const LOOT_SHADOW = 28, CHAR_SHADOW = 55;
+// au-delà, les personnages utilisent leurs modèles allégés (la différence ne se voit plus)
+const CHAR_FAR = 30;
 const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
 
 // ---------------------------------------------------------------- objets au sol
 let lootAssets = null;
 function getLootAssets() {
   if (lootAssets) return lootAssets;
-  const g = new Geo();
-  g.box(0.42, 0.26, 0.26, 0, 0, 0, 0xf2f2f2); g.box(0.44, 0.04, 0.28, 0, 0.1, 0, 0xd8d8d8);
-  g.box(0.06, 0.16, 0.27, 0, 0, 0, 0xd92a2a); g.box(0.16, 0.06, 0.27, 0, 0, 0, 0xd92a2a); g.box(0.12, 0.03, 0.04, 0, 0.145, 0, 0x3a3a3a);
-  const med = g.build();
-  const c = new Geo();
-  c.cyl(0.11, 0.11, 0.34, 0, 0, 0, 0x2a3a4a, null, 10); c.cyl(0.09, 0.09, 0.36, 0, 0, 0, 0x4fd9e8, null, 10); c.cyl(0.12, 0.12, 0.05, 0, 0.16, 0, 0xc8d0d8, null, 10); c.cyl(0.12, 0.12, 0.05, 0, -0.16, 0, 0xc8d0d8, null, 10);
-  const cell = c.build();
-  const a = new Geo();
-  a.box(0.34, 0.2, 0.22, 0, 0, 0, 0x4a5a3a); a.box(0.36, 0.05, 0.24, 0, 0.06, 0, 0xffffff); a.box(0.06, 0.04, 0.1, 0, 0.12, 0, 0x2a2a2a);
-  const ammo = a.build();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 });
   const glowMat = {};
   const glow = (hex) => glowMat[hex] || (glowMat[hex] = new THREE.SpriteMaterial({ map: glowTexture(), color: hex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   const beamGeo = new THREE.CylinderGeometry(0.06, 0.14, 7, 8, 1, true); beamGeo.translate(0, 3.5, 0);
   const beamMat = {};
   const beam = (hex) => beamMat[hex] || (beamMat[hex] = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  const ammoTint = {};
-  for (const k in AMMO) ammoTint[k] = new THREE.MeshStandardMaterial({ color: AMMO[k].color, roughness: 0.5, metalness: 0.3 });
-  const strip = new THREE.BoxGeometry(0.35, 0.06, 0.23);
-  return (lootAssets = { med, cell, ammo, mat, glow, beamGeo, beam, ammoTint, strip });
+  return (lootAssets = { glow, beamGeo, beam });
 }
 
 export class Game {
@@ -55,7 +44,7 @@ export class Game {
     const st = app.profile.settings, q = (this.q = QUALITY[st.quality] || QUALITY.high);
     this.world = getWorld(MAP[info.map], info.seed);
     this.scene = new THREE.Scene();
-    this.view = new WorldView(this.world, app.renderer, { shadows: q.shadows > 0, shadowSize: q.shadows });
+    this.view = new WorldView(this.world, app.renderer, { shadows: q.shadows > 0, shadowSize: q.shadows, lod: q.lod });
     this.view.addTo(this.scene);
     this.cam = new THREE.PerspectiveCamera(st.fov, innerWidth / innerHeight, 0.05, 1500);
     this.cam.rotation.order = 'YXZ';
@@ -250,7 +239,7 @@ export class Game {
 
   // ================================================================ butin
   addLoot([id, k, a, b, x, y, z]) {
-    const A = getLootAssets(), g = new THREE.Group();
+    const A = getLootAssets(), M = lootModels(), g = new THREE.Group();
     let spin = false, label = '', color = '#fff', halo = null;
     if (k === 'w') {
       const m = weaponMesh(a, 'standard'); m.scale.setScalar(1.5); m.rotation.y = Math.PI / 2; g.add(m); spin = true;
@@ -258,14 +247,13 @@ export class Game {
       if (b >= 2) { const bm = new THREE.Mesh(A.beamGeo, A.beam(R.hex)); bm.position.y = -0.3; g.add(bm); }
       label = `${WEAPONS[a].name}`; color = R.color;
     } else if (k === 'a') {
-      const m = new THREE.Mesh(A.ammo, A.mat); g.add(m);
-      const strip = new THREE.Mesh(A.strip, A.ammoTint[a]); strip.position.y = -0.02; g.add(strip);
+      g.add(lootMesh(M.ammo[a]));
       label = `Munitions ${AMMO[a].name.toLowerCase()} ×${b}`; color = AMMO[a].color;
-    } else if (k === 'm') { g.add(new THREE.Mesh(A.med, A.mat)); label = 'Trousse de soins'; color = '#ff6a6a'; }
-    else { g.add(new THREE.Mesh(A.cell, A.mat)); label = 'Cellule de bouclier'; color = '#4fd9e8'; }
+    } else if (k === 'm') { g.add(lootMesh(M.med)); label = 'Trousse de soins'; color = '#ff6a6a'; }
+    else { g.add(lootMesh(M.cell)); label = 'Cellule de bouclier'; color = '#4fd9e8'; }
     g.position.set(x, y + 0.32, z);
     const meshes = [];
-    g.traverse((o) => { if (o.isMesh && !o.material.transparent) { o.castShadow = false; meshes.push(o); } });
+    g.traverse((o) => { if (o.isMesh && !o.material.transparent) { o.castShadow = false; setFar(o, true); meshes.push(o); } });
     this.lootGroup.add(g);
     this.loot.set(id, { id, k, a, b, x, y, z, g, spin, label, color, ph: Math.random() * 6, meshes, shadow: false, halo });
   }
@@ -287,7 +275,7 @@ export class Game {
         L.g.visible = d2 < 95 * 95;
         // ombre seulement pour le butin proche (des centaines d'objets sinon, dessinés une 2e fois pour les ombres)
         const sh = d2 < LOOT_SHADOW * LOOT_SHADOW;
-        if (sh !== L.shadow) { L.shadow = sh; for (const m of L.meshes) m.castShadow = sh; }
+        if (sh !== L.shadow) { L.shadow = sh; for (const m of L.meshes) { m.castShadow = sh; setFar(m, !sh); } }
         if (L.halo) L.halo.visible = d2 < 45 * 45; // le halo au sol est à peine visible de loin (les faisceaux restent)
       }
     }
@@ -583,6 +571,8 @@ export class Game {
       if (!shown) { if (e.tag) e.tag.visible = false; continue; }
       const sh = dist < CHAR_SHADOW;
       if (sh !== e.shadow) { e.shadow = sh; e.ch.setShadow(sh); }
+      const far = dist > CHAR_FAR * this.q.lod;
+      if (far !== e.far) { e.far = far; e.ch.setFar(far); }
       e.ch.root.position.set(e.rx, e.ry, e.rz);
       e.ch.root.rotation.y = e.ryaw;
       e.ch.setWeapon(e.rw === 255 || !WLIST[e.rw] ? null : WLIST[e.rw].id);

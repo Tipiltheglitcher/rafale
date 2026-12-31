@@ -70,6 +70,7 @@ const port = {
       B.box(x - 1.7, 23, 147, x + 1.7, 26.3, 151, 'smooth', 0x2a3340, { nc: 1 });
       B.box(x - 0.08, 12.6, 177.9, x + 0.08, 28.3, 178.1, 'dark', 0x1a1a1a, { nc: 1 });
       B.box(x - 1.22, 10, 172, x + 1.22, 12.6, 184, 'metal', B.pick(CONT), { nc: 1 });
+      B.deco('crane', { x, z: 138 });
       B.loot(x, 2.4, 138);
     }
     // cargo
@@ -84,6 +85,7 @@ const port = {
     B.box(19.8, 2.3, 152.6, 20, D + 1.2, 157.3, 'smooth', 0xd9a520); B.box(22.6, 2.3, 152.6, 22.8, D + 1.2, 157.3, 'smooth', 0xd9a520);
     B.box(54, D, 159, 68, D + 9, 171, 'smooth', 0xe8e6e0); B.box(55, D + 9, 160, 67, D + 12, 170, 'smooth', 0xd8d4cc);
     B.neon(53.9, D + 6.4, 160, 54, D + 7.6, 170, 0x9fe8ff);
+    B.deco('ship', { x: 26, z: 165 });
     B.cyl(61, D + 12, 165, 1.6, 4, 'smooth', 0x2a2c30, { nc: 1 });
     for (let i = 0; i < 5; i++) {
       const x = -12 + i * 13.2, two = B.chance(0.5);
@@ -176,6 +178,7 @@ const dunes = {
       const cx = -134, cz = 112, g = B.flat(cx, cz, 46, 40, undefined, 10);
       B.rect(cx, cz, 16, 16); B.paint(cx, cz, 44, 38, 2);
       for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) B.cb(cx + sx * 2.6, g - 1, cz + sz * 2.6, 0.4, 20, 0.4, 'metal', 0x5c6470);
+      B.deco('brace', { x: cx, z: cz, hx: 2.6, hz: 2.6, y0: g + 6, y1: g + 18, n: 2, c: 0x4c545e, r: 0.14 });
       for (const y of [6, 12, 18]) B.cb(cx, g + y, cz, 5.8, 0.3, 5.8, 'metal', 0x5c6470, { nc: 1 });
       B.cb(cx, g + 2.8, cz, 6.4, 0.2, 6.4, 'metal', 0x70767e);
       B.box(cx + 3.2, g - 1, cz - 0.8, cx + 8.4, g + 3, cz + 0.8, 'metal', 0x70767e, { ramp: 2, rl: g });
@@ -195,8 +198,8 @@ const dunes = {
     for (const [cx, cz, s] of [[142, 46, 1.1], [-58, 152, 1], [62, -160, 1.2], [-166, -30, 0.9], [20, 132, 0.8], [160, -150, 1]]) {
       const g = B.gh(cx, cz);
       B.rect(cx, cz, 19 * s, 15 * s);
-      B.cb(cx, g - 4, cz, 16 * s, 4 + 7 * s, 11 * s, 'rock', 0xb8845a); B.cb(cx + 2 * s, g + 7 * s, cz - s, 10 * s, 4 * s, 7 * s, 'rock', 0xc08e62);
-      B.cb(cx - 6 * s, g - 4, cz + 6 * s, 6 * s, 4 + 3.5 * s, 5 * s, 'rock', 0xa87850);
+      B.cb(cx, g - 4, cz, 16 * s, 4 + 7 * s, 11 * s, 'rock', 0xb8845a, { d: 'mesa' }); B.cb(cx + 2 * s, g + 7 * s, cz - s, 10 * s, 4 * s, 7 * s, 'rock', 0xc08e62, { d: 'mesa' });
+      B.cb(cx - 6 * s, g - 4, cz + 6 * s, 6 * s, 4 + 3.5 * s, 5 * s, 'rock', 0xa87850, { d: 'mesa' });
       B.loot(cx + 9.5 * s, B.gh(cx + 9.5 * s, cz) + 0.05, cz);
     }
     B.house(74, -70, 9, 8, { st: A, roof: true }); B.tower(60, 96, 5); B.tower(-70, -40, 5);
@@ -249,7 +252,7 @@ const givre = {
     for (let i = 0; i < 7; i++) {
       const x = -128 + B.rnd(-14, 14), z = -112 + B.rnd(-12, 12), ax = B.chance(0.5), y = B.gh(x, z) - 0.2;
       if (!B.free(x, z, 3)) continue;
-      B.cb(x, y, z, ax ? 5 : 2.2, 1.1, ax ? 2.2 : 5, 'wood', 0x7a5536); B.cb(x, y + 1.1, z, ax ? 5 : 1.1, 0.9, ax ? 1.1 : 5, 'wood', 0x86603e); B.rect(x, z, 5, 5);
+      B.cb(x, y, z, ax ? 5 : 2.2, 1.1, ax ? 2.2 : 5, 'wood', 0x7a5536, { d: 'logs', nv: 1 }); B.cb(x, y + 1.1, z, ax ? 5 : 1.1, 0.9, ax ? 1.1 : 5, 'wood', 0x86603e, { d: 'logs', nv: 1 }); B.rect(x, z, 5, 5);
     }
     B.loot(-128, B.gh(-128, -112) + 0.05, -112);
     // village de pêche sur la glace
@@ -267,6 +270,7 @@ const givre = {
         B.box(x0, pg + 0.2, z - 2.3, x1, pg + 3.9, z - 2.1, 'smooth', c); B.box(x0, pg + 0.2, z + 2.1, x1, pg + 3.9, z + 2.3, 'smooth', c);
         B.loot((x0 + x1) / 2, pg + 0.25, z);
       };
+      B.deco('plane', { x: cx, y: pg, z: cz });
       fus(cx - 16, cx - 2, cz); fus(cx + 4, cx + 15, cz + 3.5);
       B.box(cx - 12, pg - 1, cz + 2.3, cx - 6, pg + 4.1, cz + 13, 'smooth', 0xc8ced4, { ramp: 4, rl: pg });
       B.box(cx + 12.5, pg + 4.1, cz + 3.2, cx + 15, pg + 8.5, cz + 3.8, 'smooth', 0xd96a2a, { nc: 1 });
@@ -341,6 +345,7 @@ const canopee = {
       B.wallRun('x', z1 - T, z1, x0, x1, py, py + 2.4, [{ c: hx, w: 1.4, b: 1, t: 2 }], 'wood', c);
       B.wallRun('z', x0, x0 + T, z0 + T, z1 - T, py, py + 2.4, [{ c: hz, w: 1.4, b: 1, t: 2 }], 'wood', c);
       B.wallRun('z', x1 - T, x1, z0 + T, z1 - T, py, py + 2.4, [{ c: hz, w: 2.2, b: 0, t: 2.1 }], 'wood', c);
+      for (const [ax, f0, out, w, b, t] of [['x', z0, -1, 1.4, 1, 2], ['x', z1 - T, 1, 1.4, 1, 2], ['z', x0, -1, 1.4, 1, 2], ['z', x1 - T, 1, 2.2, 0, 2.1]]) B.deco('open', { x: ax === 'x' ? hx : f0, z: ax === 'x' ? f0 : hz, ax, f0, f1: f0 + T, c: ax === 'x' ? hx : hz, w, y0: py + b, y1: py + t, base: py, out, st });
       B.box(x0, py + 2.3, z0, x1, py + 2.4, z1, 'wood', st.fc);
       B.box(x0 - 0.5, py + 2.4, z0 - 0.5, x1 + 0.5, py + 4.6, z1 + 0.5, 'wood', st.gable, { nc: 1, gable: 'x' });
       B.box(x1, py - 0.2, hz - 1.3, x1 + 1.5, py, hz + 1.3, 'wood', st.fc);
@@ -423,7 +428,7 @@ const neon = {
         B.neon(-9.7, g + 8, -17.4, 9.7, g + 9, -16.6, 0xff2a6d); B.glow(0, g + 0.06, -17, 12, 0xff2a6d);
         for (const [x, z] of [[-15, 12], [15, 12], [-14, -4], [14, -4]]) { B.stall(x, z, B.pick([0x2a2c44, 0x44203a])); sign(x - 1.6, g + 2.7, z - 1.6, x + 1.6, g + 2.95, z - 1.5); B.loot(x, g + 0.05, z + 1.4); }
         for (const [x, z] of [[-17, -17], [17, -17], [-17, 17], [17, 17]]) { B.cb(x, g - 1, z, 1, 12, 1, 'dark', 0x16171c); B.rect(x, z, 1.6, 1.6); for (const y of [3, 6, 9]) sign(x - 0.7, g + y, z - 0.7, x + 0.7, g + y + 0.35, z + 0.7); }
-        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.283; B.cb(Math.cos(a) * 9.5, g - 0.2, Math.sin(a) * 9.5, 2.2, 0.7, 0.7, 'wood', 0x5a4630); B.rect(Math.cos(a) * 9.5, Math.sin(a) * 9.5, 2.4, 1); }
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.283; B.cb(Math.cos(a) * 9.5, g - 0.2, Math.sin(a) * 9.5, 2.2, 0.7, 0.7, 'wood', 0x5a4630, { d: 'bench', nv: 1 }); B.rect(Math.cos(a) * 9.5, Math.sin(a) * 9.5, 2.4, 1); }
         B.loot(6, g + 0.05, 6); B.loot(-6, g + 0.05, 7); B.loot(0, g + 0.05, 14);
         continue;
       }
@@ -459,7 +464,7 @@ const neon = {
           else sign(r.x0 - 0.16, y, z - d * 0.3, r.x0 - 0.02, y + 0.5, z + d * 0.3);
         };
         mk(cx - 10, cz - 13, 16, 10, 0); mk(cx + 12, cz - 12, 12, 12, 1); mk(cx + 10, cz + 13, 16, 10, 2); mk(cx - 12, cz + 12, 12, 12, 3);
-        for (let i = 0; i < 3; i++) { const x = cx + B.rnd(-3, 3), z = cz + B.rnd(-3, 3); if (B.free(x, z, 1.5)) { B.cb(x, g - 0.1, z, 2.2, 1.4, 1.3, 'smooth', 0x2a5a3a); B.rect(x, z, 2.6, 1.8); } }
+        for (let i = 0; i < 3; i++) { const x = cx + B.rnd(-3, 3), z = cz + B.rnd(-3, 3); if (B.free(x, z, 1.5)) { B.cb(x, g - 0.1, z, 2.2, 1.4, 1.3, 'smooth', 0x2a5a3a, { d: 'dumpster', nv: 1 }); B.rect(x, z, 2.6, 1.8); } }
         B.loot(cx, g + 0.05, cz + 1.5);
       } else if (t < 0.78) {
         // parc
@@ -467,7 +472,7 @@ const neon = {
         B.cyl(cx, g - 0.4, cz, 3.2, 1, 'concrete', 0x5a5c68); B.rect(cx, cz, 6, 6);
         B.neon(cx - 2.4, g + 0.56, cz - 2.4, cx + 2.4, g + 0.6, cz + 2.4, 0x01ff89); B.glow(cx, g + 0.65, cz, 9, 0x01ff89);
         B.scatter('oak', 14, { area: [cx, cz, 19], gap: 2.5 }); B.scatter('bush', 16, { area: [cx, cz, 19] });
-        for (let i = 0; i < 4; i++) { const a = i * 1.571 + 0.78; B.cb(cx + Math.cos(a) * 7, g - 0.2, cz + Math.sin(a) * 7, 2.2, 0.7, 0.7, 'wood', 0x5a4630); }
+        for (let i = 0; i < 4; i++) { const a = i * 1.571 + 0.78; B.cb(cx + Math.cos(a) * 7, g - 0.2, cz + Math.sin(a) * 7, 2.2, 0.7, 0.7, 'wood', 0x5a4630, { d: 'bench', nv: 1 }); }
         B.loot(cx + 5, g + 0.05, cz); B.loot(cx - 8, g + 0.05, cz + 9); B.loot(cx + 2, g + 0.05, cz - 12);
       } else if (t < 0.88) {
         // parking
@@ -495,7 +500,7 @@ const neon = {
     for (let i = 0; i < 60; i++) {
       const ax = B.chance(0.5), s = B.pick(ST) + B.pick([-3.4, 3.4]), a = B.rnd(-188, 188), x = ax ? a : s, z = ax ? s : a;
       if (!B.free(x, z, 3.2)) continue;
-      if (B.chance(0.12)) { B.cb(x, g, z, ax ? 11 : 2.7, 3.1, ax ? 2.7 : 11, 'smooth', B.pick([0x2a5aa8, 0xb8322a, 0xd8d8d4])); B.rect(x, z, ax ? 11 : 3, ax ? 3 : 11); }
+      if (B.chance(0.12)) { const c = B.pick([0x2a5aa8, 0xb8322a, 0xd8d8d4]); B.cb(x, g, z, ax ? 11 : 2.7, 3.1, ax ? 2.7 : 11, 'smooth', c, { nv: 1 }); B.deco('bus', { x, y: g, z, ax, c }); B.rect(x, z, ax ? 11 : 3, ax ? 3 : 11); }
       else B.car(x, z, ax, B.pick(CARS));
     }
     for (let i = 0; i < 30; i++) {
