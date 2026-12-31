@@ -15,6 +15,8 @@ Jeu de tir 3D multijoueur **qui tourne entièrement dans le navigateur** : rien 
 - **Jusqu'à 16 joueurs** par salon, complété par des bots (24 participants max).
 - **Salon avec un code** à 5 caractères (ou un lien d'invitation `?join=CODE`). La partie est **hébergée chez la personne qui crée le salon**.
 - **Rotation des cartes** : l'hôte choisit les cartes, leur ordre, la prochaine carte, et peut enchaîner automatiquement les parties.
+- **Météo par carte** : neige, pluie, sable, pollen ou embruns (désactivable dans Paramètres → Graphismes).
+- En solo contre des bots, le menu pause arrête vraiment la partie.
 
 ## Les 5 cartes
 
