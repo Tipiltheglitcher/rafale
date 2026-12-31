@@ -22,6 +22,7 @@ export function openSettings(app, root, inGame) {
 
   const row = (label, html, hint = '') => `<label class="row"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span>${html}</label>`;
   const range = (k, min, max, step, fmt = (v) => v) => `<div class="rng"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${S[k]}"><output>${fmt(S[k])}</output></div>`;
+  const pct = (v) => Math.round(v * 100) + ' %';
   const check = (k) => `<input type="checkbox" data-k="${k}" ${S[k] ? 'checked' : ''}>`;
   // Si le joueur n'a rien saisi, le champ montre la valeur intégrée (NET_DEF) ; elle n'est pas enregistrée dans le profil.
   const text = (k, ph, type = 'text') => `<input type="${type}" data-k="${k}" value="${esc(S[k] || NET_DEF[k] || '')}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false">`;
@@ -46,7 +47,10 @@ export function openSettings(app, root, inGame) {
         + row('Effets météo', check('weather'), inGame ? 'neige, pluie, sable… (à la prochaine partie)' : 'neige, pluie, sable, pollen selon la carte')
         + row('Afficher les images par seconde', check('showFps'));
     } else if (tab === 'audio') {
-      h = row('Volume général', range('volume', 0, 1, 0.01, (v) => Math.round(v * 100) + ' %'))
+      h = row('Volume général', range('volume', 0, 1, 0.01, pct))
+        + row('Effets', range('volSfx', 0, 1, 0.01, pct), 'armes, pas, explosions')
+        + row('Ambiance', range('volAmb', 0, 1, 0.01, pct), 'vent, faune, bruits de la ville')
+        + row('Interface', range('volUi', 0, 1, 0.01, pct), 'touches, éliminations, annonces')
         + row('Couleur du viseur', `<input type="color" data-k="xhColor" value="${S.xhColor}">`)
         + row('Style du viseur', `<select data-k="xhStyle"><option value="cross" ${S.xhStyle === 'cross' ? 'selected' : ''}>Croix</option><option value="dot" ${S.xhStyle === 'dot' ? 'selected' : ''}>Point</option><option value="circle" ${S.xhStyle === 'circle' ? 'selected' : ''}>Cercle</option></select>`);
     } else if (tab === 'net') {
@@ -93,7 +97,7 @@ export function openSettings(app, root, inGame) {
     act('resetkeys', () => { S.keys = { ...DEFAULT_SETTINGS.keys }; save(); draw(); });
     act('reset', () => { if (confirm('Effacer le profil (crédits, objets, statistiques, paramètres) ?')) { P.reset(); location.reload(); } });
   };
-  const fmtOut = (k, v) => (k === 'fov' ? v + '°' : k === 'volume' ? Math.round(v * 100) + ' %' : (+v).toFixed(2));
+  const fmtOut = (k, v) => (k === 'fov' ? v + '°' : k.startsWith('vol') ? pct(v) : (+v).toFixed(2));
   root.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => { tab = b.dataset.t; app.sound.click(); draw(); }));
   draw();
 }

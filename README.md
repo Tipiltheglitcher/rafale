@@ -41,7 +41,7 @@ Les crédits se gagnent en jouant (participation, éliminations, dégâts, class
 
 ## Paramètres
 
-Sensibilité (normale et en visée), inversion de l'axe vertical, visée et accroupi en bascule, **toutes les touches sont réassignables** (ZQSD fonctionne directement sur AZERTY), qualité graphique (4 niveaux), champ de vision, compteur d'images par seconde, volume, couleur et style du viseur, serveur TURN.
+Sensibilité (normale et en visée), inversion de l'axe vertical, visée et accroupi en bascule, **toutes les touches sont réassignables** (ZQSD fonctionne directement sur AZERTY), qualité graphique (4 niveaux), champ de vision, compteur d'images par seconde, volumes (général, effets, ambiance, interface), couleur et style du viseur, serveur TURN.
 
 ## Commandes par défaut
 
@@ -94,7 +94,7 @@ js/
   game/      simulation de l'hôte, bots, protocole réseau, client de jeu, effets
   net/       connexion pair-à-pair (salon par code)
   ui/        HUD, menus, boutique, paramètres
-  engine/    géométrie, entrées clavier/souris, sons
+  engine/    géométrie, entrées clavier/souris, synthèse et lecture des sons
 ```
 
 ## Licence

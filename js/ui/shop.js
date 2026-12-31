@@ -70,9 +70,8 @@ export function openShop(app, root) {
     det.innerHTML = `<div class="rar" style="--rc:${R.color}">${R.name} · ${CN}</div><h3>${esc(it.name)}</h3><p>${esc(it.desc || (cat === 'tracer' ? 'Couleur des balles traçantes de vos armes.' : cat === 'wskin' ? 'Peinture appliquée à toutes vos armes.' : ''))}</p>${btn}`;
     const b = det.querySelector('[data-act]');
     if (b) b.onclick = () => {
-      app.sound.click();
-      if (b.dataset.act === 'buy') { if (P.buy(it)) { P.equip(cat, it.id); app.toast(`${it.name} acheté et équipé`); } }
-      else P.equip(cat, it.id);
+      if (b.dataset.act === 'buy') { if (P.buy(it)) { P.equip(cat, it.id); app.sound.buy(); app.toast(`${it.name} acheté et équipé`); } }
+      else { app.sound.click(); P.equip(cat, it.id); }
       app.syncCos(); app.updateTop(); draw();
     };
   };

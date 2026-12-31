@@ -89,7 +89,7 @@ class App {
   applySettings() {
     const s = this.profile.settings, q = QUALITY[s.quality] || QUALITY.high;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
-    this.sound.setVolume(s.volume);
+    this.sound.setVolume(s.volume); this.sound.setMix(s.volSfx, s.volAmb, s.volUi);
     if (this.game) { this.game.hud.el.xh.style.setProperty('--xc', s.xhColor); this.game.hud.el.xh.dataset.style = s.xhStyle; this.game.setViewDistance(q.view); this.game.q = q; }
     this.resize();
   }
