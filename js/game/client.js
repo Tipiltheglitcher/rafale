@@ -14,6 +14,7 @@ import { InstanceBatch, LiveGroup } from '../engine/batch.js';
 import { F, encodeState, decodeSnap } from './proto.js';
 import { FX } from './fx.js';
 import { Weather } from './weather.js';
+import { Soundscape } from './soundscape.js';
 import { Hud, renderMapImage } from '../ui/hud.js';
 import { clamp, lerp, angDiff, esc } from '../core/util.js';
 
@@ -389,8 +390,8 @@ export class Game {
     const jump = active && I.hit('jump') && !ch.glide && !crouch;
     const fallV = ch.vy;
     this.world.stepChar(ch, wx, wz, l > 0 ? speed : 0, jump, dt);
-    if (ch.landed) { ch.landed = false; this.app.sound.land(); if (fallV < -6) this.fx.dust(_v.set(ch.x, ch.y + 0.1, ch.z), this.dustColor(), clamp(-fallV / 12, 0.5, 1.3)); me.kick = Math.max(me.kick, 0.4); }
-    ch.jumped = false;
+    if (ch.landed) { ch.landed = false; this.sfx.land(); if (fallV < -6) this.fx.dust(_v.set(ch.x, ch.y + 0.1, ch.z), this.dustColor(), clamp(-fallV / 12, 0.5, 1.3)); me.kick = Math.max(me.kick, 0.4); }
+    if (ch.jumped) { ch.jumped = false; this.sfx.jump(); }
     me.sprint = sprint && l > 0;
     this.sprinting = me.sprint;
     const hs = Math.hypot(ch.vx, ch.vz);
@@ -527,7 +528,7 @@ export class Game {
           if (head) h[1]++; else h[2]++;
           hits.set(best.id, h);
           this.fx.impact(end, _n.set(-_d[0], -_d[1], -_d[2]), best.sh > 0 ? 'shield' : 'flesh');
-        } else if (wh && t < MAX_RANGE - 1) this.fx.impact(end, _n, 'world', this.dustColor());
+        } else if (wh && t < MAX_RANGE - 1) { this.fx.impact(end, _n, 'world', this.dustColor()); if (i < 2) this.sfx.impact(end); }
         if (i < 5) this.fx.tracer(muzzle, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.022, W.beam ? 0.4 : 0.06);
       }
       this.app.net.send(['s', me.slot, r2(o.x), r2(o.y), r2(o.z), r3(dir.x), r3(dir.y), r3(dir.z), seed, r2(spread), [...hits.values()]]);
@@ -567,7 +568,7 @@ export class Game {
       const t = this.world.raycast(ox, oy, oz, _d[0], _d[1], _d[2], MAX_RANGE, _info);
       const end = _v4.set(ox + _d[0] * t, oy + _d[1] * t, oz + _d[2] * t);
       this.fx.tracer(from, end, W.beam ? 0x7af2ff : W.plasma ? 0x7ad8ff : tc, W.beam ? 0.07 : 0.02, W.beam ? 0.4 : 0.06);
-      if (_info.hit && t < MAX_RANGE - 1) this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world', this.dustColor());
+      if (_info.hit && t < MAX_RANGE - 1) { this.fx.impact(end, _n.set(_info.nx, _info.ny, _info.nz), 'world', this.dustColor()); if (i === 0) this.sfx.impact(end); }
     }
     this.sfx.bullet(e, W, ox, oy, oz, dx, dy, dz);
     this.app.sound.shot(W.id, ox, oy, oz, false);
